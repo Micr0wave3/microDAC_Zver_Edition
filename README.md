@@ -56,14 +56,11 @@ iPhone ──USB-C──▶ XMOS XU316 ──I²S──▶ CS43131 DAC + amp ─
 | `magsafe_hifi_dac/docs/` | Schematic PDF, assembly drawing, renders |
 | [`magsafe_hifi_dac/case/`](magsafe_hifi_dac/case/README.md) | Rev 3.0 sealed aluminium case: STEP/STL, drawings, renders, assembly notes |
 | `magsafe_hifi_dac/gen/` | The Python scripts that generated the schematic, board, 3D models and case |
-| `firmware/` | XMOS `lib_xua` application, firmware 3.2 (see the note below) |
-| `magsafe_hifi_dac/firmware/` | Firmware tree inside the hardware project: 3.1 sources, plus the 3.2 additions (upsampler, measurement, `lib_xua` patch, WebUSB console) |
-
-> **Firmware note:** firmware 3.2 is currently split across the two folders. `firmware/` has the
-> 3.2 versions of the existing sources, but it includes files that exist only under
-> `magsafe_hifi_dac/firmware/`: `dsp_ups.*`, `meas.*`, `ups_fir.h`, `patches/`,
-> `tools/gen_ups_fir.py` and `tools/webusb/`. Until the two trees are merged, copy those into
-> `firmware/` before building.
+| `firmware/app_usb_aud_magsafe_dac/` | XMOS `lib_xua` application, firmware 3.2 |
+| `firmware/patches/` | lib_xua 5.5.0 audio hub with upsampling hooks, copied over the fetched library at configure time |
+| `firmware/test/` | Host tests for the firmware's C modules (gcc + pthreads) |
+| `firmware/tools/` | `magsafe_ctl.py` USB dev console, its WebUSB twin `webusb/index.html`, `bin2h.py`, `gen_ups_fir.py` |
+| `firmware/docs/` | TPS25751 configuration for charge-through |
 
 ## Getting started
 
@@ -117,6 +114,6 @@ python3 firmware/tools/magsafe_ctl.py status             # live status, settings
 
 ## License
 
-[MIT](LICENSE). One exception: `magsafe_hifi_dac/firmware/patches/lib_xua_5.5.0/` is a modified
+[MIT](LICENSE). One exception: `firmware/patches/lib_xua_5.5.0/` is a modified
 XMOS `lib_xua` source and stays under the XMOS Public Licence (see its file header). Libraries
 fetched at build time come under their own licences.

@@ -1,4 +1,4 @@
-# MagSafe Hi-Fi USB-C DAC — rev 3.2 board, firmware 3.1
+# MagSafe Hi-Fi USB-C DAC — rev 3.2 board, firmware 3.2
 
 A bus-powered USB-C headphone DAC on a 64 × 95 mm board, about the size of Apple's MagSafe
 wallet, with one 3.5 mm stereo output. It's built for IEMs and earbuds. Rev 2.1 keeps the
@@ -137,7 +137,7 @@ prices. Check both at checkout.
 | `magsafe_hifi_dac_BOM.csv` | Bill of materials with part numbers |
 | `docs/` | Schematic PDF, top assembly drawing, board renders (`render_3d.png`, `render_3d_top.png` from KiCad 10), `preview_top.png` (silkscreen), `copper_layers.png`, `outline_notch_usb.png` (dimensioned outline) |
 | `case/` | **Rev 3.0 case**, kept for reference (made for rev 3.0/3.1; on rev 3.2 the status LEDs sit 2.7 mm higher than its LED window): STEP files for the CNC parts, STEP + STL for the printed ones, drawings, renders and its own `README.md` (seals, hardware, assembly) |
-| `firmware/` | XMOS USB Audio 2.0 application for this board (firmware 3.1); `firmware/tools/magsafe_ctl.py` (USB dev console), `firmware/tools/bin2h.py`, `firmware/test/` (host tests), `firmware/docs/tps25751_config.md` (settings for TI's TPS25751 tool) |
+| `../firmware/` | **In the repository root**, next to this folder: the XMOS USB Audio 2.0 application for this board (firmware 3.2); `firmware/tools/magsafe_ctl.py` (USB dev console; `tools/webusb/index.html` is the same in a browser), `firmware/tools/bin2h.py`, `firmware/test/` (host tests), `firmware/patches/` (lib_xua audio-hub patch for upsampling), `firmware/docs/tps25751_config.md` (settings for TI's TPS25751 tool). The `firmware/...` paths in this README are from the repository root |
 | `gen/` | The Python scripts that generated the schematic, footprints, board, 3D models and case (`rev30_*.py`, `case_rev30.py`); the rev 3.1 re-layout is `rev31_a.py` (bigger footprints) → `rev31_b.py` (display) → `rev31_c.py` (placement) → `rev31_d.py` (rip-up) → routing and repairs (`rev31_fr.py`, `rev31_maze.py`, `rev31_f/keys/u17/dac/ripfor.py`) → `rev31_silk.py`, `sync_board.py`, `rev31_finish.py`; `rev31_casecheck.py` checks the fit in the rev 3.0 case. Rev 3.2: `rev32_u16.py` (display driver), `rev32_leds.py` (status LEDs), `rev32_filt.py` + `rev32_filt_fix.py` (DAC reference capacitors), then `rev31_maze.py`, `rev31_tidy.py`, `rev31_stitch.py` and the finishing scripts; `lcsc_parts.py` (where every part comes from) → `rev32_bom.py` (order lists) and `jlc_export.py` |
 
 ## Board
@@ -393,10 +393,16 @@ to U15; the blue one is a XINGLIGHT part, so check its mark against XINGLIGHT's 
 
 ## Firmware
 
-`firmware/app_usb_aud_magsafe_dac` is an application for XMOS's `lib_xua` USB Audio
-framework, pinned to lib_xua 5.5.0, lib_i2c 6.4.1, lib_i2s 6.0.1 and lib_audio_dsp 1.5.1
-(which brings lib_xcore_math 2.4.1). Firmware 3.1 is for the rev 3.2 board: the same as 3.0
-except the display driver's register map, which follows the IS31FL3737B. Firmware 3.0 is for
+`firmware/app_usb_aud_magsafe_dac` (in the repository root) is an application for XMOS's
+`lib_xua` USB Audio framework, pinned to lib_xua 5.5.0, lib_i2c 6.4.1, lib_i2s 6.0.1 and
+lib_audio_dsp 1.5.1 (which brings lib_xcore_math 2.4.1). Firmware 3.2 is for the rev 3.2 board.
+It adds **upsampling** on the XMOS (`dsp_ups.c`, ×2/×4/×8 interpolation; it needs the patched
+lib_xua audio hub in `firmware/patches/`, which the build copies in automatically) and a
+**self-measurement** through a loopback plug (`meas.c`: frequency response, THD+N, noise floor
+and channel balance, through the headset ADC), plus a WebUSB version of the dev console
+(`firmware/tools/webusb/index.html`). Firmware 3.1 was 3.0 with the display driver's register
+map changed for the IS31FL3737B. The description below is mostly written for 3.1; see the
+comments in `board.h`, `dsp_ups.h` and `meas.h` for the 3.2 settings. Firmware 3.0 is for
 the rev 3.0 and 3.1 boards (same circuit; new key order, the headset ADC; IS31FL3733B). On a
 rev 2.4 board, which has no display driver, the display simply stays off
 (three red blinks if you try); on 2.x boards no headset ADC answers, so build with `-DMIC_IN=0`
@@ -531,9 +537,11 @@ read off a running board.
 - **USB loopback input** (`-DLOOPBACK_IN=1`): a 2-channel USB input carrying exactly what goes
   to the DAC, to record and check the processing on a computer. It replaces the mic input.
 
-**Not in 3.0:** true upsampling (resampling 44.1 kHz to 352.8 kHz on the XMOS). lib_xua runs the
-DAC link at the USB rate, and its only rate converter is a fixed ×3 for voice, so it would need
-a fork of lib_xua's audio hub. The CS43131's own filters are the alternative here.
+**Upsampling (firmware 3.2):** lib_xua runs the DAC link at the USB rate, and its only rate
+converter is a fixed ×3 for voice, so firmware 3.2 patches lib_xua's audio hub
+(`firmware/patches/README.md`) to run the I²S side at ×1, ×2, ×4 or ×8 the stream rate, with the
+interpolation done in `dsp_ups.c`. Off (×1) by default, in which case the hub works exactly as
+the released one. The CS43131's own filters are the alternative.
 
 ### Buttons
 
