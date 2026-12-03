@@ -1,0 +1,64 @@
+References,Qty,Value,Footprint,Part number / spec,Notes
+"C1, C12, C15, C18",4,10uF,C_0805_2012Metric,,"VBUS bulk, X5R 16 V; LDO output, low ESR (<100 mOhm)"
+"C2, C4, C30, C38, C45, C46, C65, C66, C67, C71, C86, C88",12,10uF,C_0603_1608Metric,,"U14 LDO_3V3; U14 LDO_1V5; U14 VIN_3V3; PP5V decoupling at U14, X5R 10 V; Buck input, X5R 10 V; XU316 VDD bulk; 1.8 V bulk at XU316; FILT+ reference to VA (with C92: 14.7 uF), low ESR X5R; FILT- reference to -VA (with C93: 14.7 uF), low ESR X5R; U17 AREG (internal 1.8 V regulator), X5R 6.3 V; U17 DREG (digital core regulator), X5R 6.3 V"
+"C3, C5, C68, C69",4,22uF,C_0805_2012Metric,,"Sink path output (TI: 22 + 22 + 10 uF; C1 after FB1 is the 10 uF); Sink path output; Buck output, X5R 6.3 V"
+"C6, C7, C8, C9, C21, C36, C77, C79, C80, C81, C83, C90, C91",13,1uF,C_0603_1608Metric,,"LED driver PVCC; LED driver VIO (datasheet: 0.47 uF); LDO input; LDO output; PLL_AVDD filter; XU316 USB_VDD18; Mic AC coupling, X7R; IN2M AC ground (pseudo-differential mic input); U17 AVDD decoupling; U17 VREF; U17 MICBIAS"
+"C11, C14, C17, C57, C59, C62, C92, C93",8,4.7uF,C_0603_1608Metric,,"U14 VBUS decoupling, X5R 10 V; LDO input; FILT+ reference to VA (with C45); FILT- reference to -VA (with C46); VP decoupling; VD decoupling"
+"C19, C20",2,22pF,C_0603_1608Metric,,"Crystal load, C0G"
+"C22, C23, C24, C25, C26, C27, C28, C29, C31, C32, C33, C34, C35, C37, C39, C40, C41, C42, C43, C44, C54, C56, C58, C60, C61, C74, C75, C78, C85",29,100nF,C_0603_1608Metric,,Expander VCCI; Expander VCCP; LED driver VCC; XU316 VDD decoupling; XU316 VDDIO / VDDIOB18 decoupling; XU316 USB_VDD33; Reset delay; Flash decoupling; Oscillator decoupling; Logic decoupling; Mux decoupling; VA decoupling; VCP decoupling; VP decoupling; VD decoupling; VL decoupling; U17 IOVDD decoupling
+"C47, C48, C49, C50, C51, C52, C53, C55",8,2.2uF,C_0603_1608Metric,,-VA charge pump output; -VA flying cap; Class-H rail +; Class-H rail -; Class-H flying cap; VA decoupling; VCP decoupling
+"C63, C64",2,330pF,C_0603_1608Metric,,"CC1 capacitor (TI: 330 pF, no via before the pin); CC2 capacitor"
+"C72, C73",2,100uF,C_1206_3216Metric,,"PP5V bulk (TI: 2 x 100 uF), X5R 6.3 V; PP5V bulk"
+C76,1,22uF,C_0603_1608Metric,,"LED supply bulk, takes the scan pulses, X5R 6.3 V"
+"D1, D2",2,B5819W,D_SOD-123,B5819W,VBUS to GND clamp for cable unplug transients (TI recommendation); Charger powers the board; blocks the phone's 5 V from the charger port
+"D3, D4",2,SMF5.0A,D_SOD-123F,Littelfuse SMF5.0A,Phone port VBUS surge/ESD; Charger port VBUS surge/ESD
+"D5, D6, D88",3,PESD5V0S1BA,D_SOD-323,"Nexperia PESD5V0S1BA,115","Left output ESD, bidirectional (ground-centred output swings both ways); Right output ESD, bidirectional; Mic line ESD"
+"D7, D15, D23, D31, D39, D47, D55, D63, D71, D79, D87",11,LTST-C191KRKT,LED_0603_1608Metric,Lite-On LTST-C191KRKT,"Status LED, red 631 nm, 0603; Spectrum LED, band 0, level 7, red 631 nm; Spectrum LED, band 1, level 7, red 631 nm; Spectrum LED, band 2, level 7, red 631 nm; Spectrum LED, band 3, level 7, red 631 nm; Spectrum LED, band 4, level 7, red 631 nm; Spectrum LED, band 5, level 7, red 631 nm; Spectrum LED, band 6, level 7, red 631 nm; Spectrum LED, band 7, level 7, red 631 nm; Spectrum LED, band 8, level 7, red 631 nm; Spectrum LED, band 9, level 7, red 631 nm"
+"D8, D9, D10, D11, D12, D16, D17, D18, D19, D20, D24, D25, D26, D27, D28, D32, D33, D34, D35, D36, D40, D41, D42, D43, D44, D48, D49, D50, D51, D52, D56, D57, D58, D59, D60, D64, D65, D66, D67, D68, D72, D73, D74, D75, D76, D80, D81, D82, D83, D84, D89",51,LTST-C191KGKT,LED_0603_1608Metric,Lite-On LTST-C191KGKT,"Status LED, yellow-green 571 nm, 0603; Spectrum LED, band 0, level 0, yellow-green 571 nm; Spectrum LED, band 0, level 1, yellow-green 571 nm; Spectrum LED, band 0, level 2, yellow-green 571 nm; Spectrum LED, band 0, level 3, yellow-green 571 nm; Spectrum LED, band 0, level 4, yellow-green 571 nm; Spectrum LED, band 1, level 0, yellow-green 571 nm; Spectrum LED, band 1, level 1, yellow-green 571 nm; Spectrum LED, band 1, level 2, yellow-green 571 nm; Spectrum LED, band 1, level 3, yellow-green 571 nm; Spectrum LED, band 1, level 4, yellow-green 571 nm; Spectrum LED, band 2, level 0, yellow-green 571 nm; Spectrum LED, band 2, level 1, yellow-green 571 nm; Spectrum LED, band 2, level 2, yellow-green 571 nm; Spectrum LED, band 2, level 3, yellow-green 571 nm; Spectrum LED, band 2, level 4, yellow-green 571 nm; Spectrum LED, band 3, level 0, yellow-green 571 nm; Spectrum LED, band 3, level 1, yellow-green 571 nm; Spectrum LED, band 3, level 2, yellow-green 571 nm; Spectrum LED, band 3, level 3, yellow-green 571 nm; Spectrum LED, band 3, level 4, yellow-green 571 nm; Spectrum LED, band 4, level 0, yellow-green 571 nm; Spectrum LED, band 4, level 1, yellow-green 571 nm; Spectrum LED, band 4, level 2, yellow-green 571 nm; Spectrum LED, band 4, level 3, yellow-green 571 nm; Spectrum LED, band 4, level 4, yellow-green 571 nm; Spectrum LED, band 5, level 0, yellow-green 571 nm; Spectrum LED, band 5, level 1, yellow-green 571 nm; Spectrum LED, band 5, level 2, yellow-green 571 nm; Spectrum LED, band 5, level 3, yellow-green 571 nm; Spectrum LED, band 5, level 4, yellow-green 571 nm; Spectrum LED, band 6, level 0, yellow-green 571 nm; Spectrum LED, band 6, level 1, yellow-green 571 nm; Spectrum LED, band 6, level 2, yellow-green 571 nm; Spectrum LED, band 6, level 3, yellow-green 571 nm; Spectrum LED, band 6, level 4, yellow-green 571 nm; Spectrum LED, band 7, level 0, yellow-green 571 nm; Spectrum LED, band 7, level 1, yellow-green 571 nm; Spectrum LED, band 7, level 2, yellow-green 571 nm; Spectrum LED, band 7, level 3, yellow-green 571 nm; Spectrum LED, band 7, level 4, yellow-green 571 nm; Spectrum LED, band 8, level 0, yellow-green 571 nm; Spectrum LED, band 8, level 1, yellow-green 571 nm; Spectrum LED, band 8, level 2, yellow-green 571 nm; Spectrum LED, band 8, level 3, yellow-green 571 nm; Spectrum LED, band 8, level 4, yellow-green 571 nm; Spectrum LED, band 9, level 0, yellow-green 571 nm; Spectrum LED, band 9, level 1, yellow-green 571 nm; Spectrum LED, band 9, level 2, yellow-green 571 nm; Spectrum LED, band 9, level 3, yellow-green 571 nm; Spectrum LED, band 9, level 4, yellow-green 571 nm"
+"D13, D14, D21, D22, D29, D30, D37, D38, D45, D46, D53, D54, D61, D62, D69, D70, D77, D78, D85, D86",20,LTST-C191KSKT,LED_0603_1608Metric,Lite-On LTST-C191KSKT,"Spectrum LED, band 0, level 5, yellow 591 nm; Spectrum LED, band 0, level 6, yellow 591 nm; Spectrum LED, band 1, level 5, yellow 591 nm; Spectrum LED, band 1, level 6, yellow 591 nm; Spectrum LED, band 2, level 5, yellow 591 nm; Spectrum LED, band 2, level 6, yellow 591 nm; Spectrum LED, band 3, level 5, yellow 591 nm; Spectrum LED, band 3, level 6, yellow 591 nm; Spectrum LED, band 4, level 5, yellow 591 nm; Spectrum LED, band 4, level 6, yellow 591 nm; Spectrum LED, band 5, level 5, yellow 591 nm; Spectrum LED, band 5, level 6, yellow 591 nm; Spectrum LED, band 6, level 5, yellow 591 nm; Spectrum LED, band 6, level 6, yellow 591 nm; Spectrum LED, band 7, level 5, yellow 591 nm; Spectrum LED, band 7, level 6, yellow 591 nm; Spectrum LED, band 8, level 5, yellow 591 nm; Spectrum LED, band 8, level 6, yellow 591 nm; Spectrum LED, band 9, level 5, yellow 591 nm; Spectrum LED, band 9, level 6, yellow 591 nm"
+D90,1,XL-1608UBC-04,LED_0603_1608Metric,XINGLIGHT XL-1608UBC-04,"Status LED, blue 470 nm, 0603"
+"FB1, FB2, FB3",3,600R@100MHz,L_0603_1608Metric,Murata BLM18KG601SN1D,"System 5 V input filter, 1.3 A; PLL_AVDD filter (XMOS recommended); Isolates DAC logic supply"
+"J1, J4",2,USB_C_Receptacle,USB_C_Receptacle_Amphenol_124019772112A,Amphenol 124019772112A,"USB-C receptacle to the phone, USB 2.0 high speed (CC on U14); IPX8 sealed, O-ring nose seals in the case wall; USB-C charger input, power only; IPX8 sealed like J1"
+J2,1,3.5mm TRRS,Jack_3.5mm_PJ31060-I_Horizontal,HOOYA PJ-31060,3.5 mm 4-pole headset jack (CTIA) with tip switch (opens when a plug is in)
+J3,1,xSYS2 (XTAG),PinHeader_2x10_P1.27mm_Vertical_SMD,2x10 1.27 mm SMD header,XMOS XTAG4 programming / xSCOPE
+"L1, L2",2,2.2uH,L_1008_2520Metric,Murata DFE252012PD-2R2M=P2,"Buck inductor, >=1.5 A"
+"Q1, Q2",2,AO3400A,SOT-23,AOS AO3400A,"Sink path, VBUS side (back-to-back with Q2); Sink path, system side"
+"R1, R2",2,5.1k,R_0603_1608Metric,,Charger port CC1 Rd (5 V sink); Charger port CC2 Rd (5 V sink)
+"R3, R6",2,200k,R_0603_1608Metric,,1.8 V divider top (0.6 V ref); 0.9 V divider bottom
+"R4, R5, R21, R22, R23, R26, R44",7,100k,R_0603_1608Metric,,LED driver enable (software shutdown is used); 1.8 V divider bottom; 0.9 V divider top; Holds DAC in reset until XMOS boots; Defined level when the oscillator output is off; Defines the clock select (48 kHz family) before the XMOS drives it
+R10,1,680,R_0603_1608Metric,,Crystal drive limit (XMOS Rd)
+R11,1,1M,R_0603_1608Metric,,Crystal feedback (XMOS Rf)
+"R12, R13, R27, R28, R29, R30, R31, R33, R34, R35, R37",11,10k,R_0603_1608Metric,,ADCIN1 divider bottom; Unused I2Cc IRQ pull-up (TI: do not ground); Charger present divider: 5 V -> 3.0 V; Expander RESET pull-up; Reset pull-up; Flash CS pull-up; Volume up button pull-up; Volume down button pull-up; Play / pause button pull-up; Previous track button pull-up; Next track button pull-up
+"R14, R15, R18, R19, R20, R25",6,33,R_0603_1608Metric,,xSCOPE link series; I2S series termination; MCLK series termination to XU316
+"R16, R17",2,4.7k,R_0603_1608Metric,,I2C pull-up
+R24,1,22,R_0603_1608Metric,,MCLK series termination to DAC
+R32,1,82k,R_0603_1608Metric,,"ADCIN1 divider top: decodes to 2 (I2C 0x22, AlwaysEnableSink)"
+R36,1,15k,R_0603_1608Metric,,Charger present divider bottom
+"R38, R39",2,1.5k,R_0603_1608Metric,,"Red, about 1 mA; Green, about 1 mA"
+R40,1,470,R_0603_1608Metric,,"Blue, about 1 mA"
+R41,1,47k,R_0603_1608Metric,,Plug detect pull-up: high = plug in (HPDETECT_INV = 1)
+R42,1,2.2,R_0603_1608Metric,,LED supply filter (with C76: about 3 kHz)
+R43,1,33k,R_0603_1608Metric,,LED peak current 25 mA at full global current
+R45,1,2.2k,R_0603_1608Metric,,Electret mic bias resistor (CTIA headsets)
+R46,1,22k,R_0603_1608Metric,,Remote-button sense into the DC-coupled channel 1
+"SW1, SW2, SW3, SW4, SW5",5,SW_Push,SW_Push_1P1T_NO_CK_KSC7xxJ,C&K KSC741J LFS,"Volume up button, IP67 sealed tact switch 6.2 x 6.2 mm, 4.3 mm actuator, 390 gf; Volume down button, IP67 sealed tact switch 6.2 x 6.2 mm, 4.3 mm actuator, 390 gf; Play / pause button, IP67 sealed tact switch 6.2 x 6.2 mm, 4.3 mm actuator, 390 gf; Previous track button, IP67 sealed tact switch 6.2 x 6.2 mm, 4.3 mm actuator, 390 gf; Next track button, IP67 sealed tact switch 6.2 x 6.2 mm, 4.3 mm actuator, 390 gf"
+U1,1,USBLC6-2SC6,SOT-23-6,ST USBLC6-2SC6,USB 2.0 HS ESD protection
+"U2, U3",2,TLV62569DBV,SOT-23-5,TI TLV62569DBVR,"Buck 5 V -> 1.8 V digital (XMOS I/O, flash, DAC logic); Buck 5 V -> 0.9 V XU316 core, sequenced after 1.8 V"
+U4,1,TLV75533PDBV,SOT-23-5,TI TLV75533PDBVR,LDO 3.3 V for XU316 USB_VDD33
+U5,1,AP2112K-1.8,SOT-23-5,Diodes AP2112K-1.8TRG1,LDO 1.8 V for CS43131 VCP
+"U6, U8",2,TPS7A2018PDBV,SOT-23-5,TI TPS7A2018PDBVR,Low-noise 1.8 V: CS43131 VA; Low-noise 1.8 V: audio oscillators
+U7,1,TPS7A2033PDBV,SOT-23-5,TI TPS7A2033PDBVR,Low-noise 3.3 V: CS43131 VP (headphone amp)
+U9,1,XU316-1024-QF60A-C24,XMOS_QFN-60_7x7mm_P0.4mm_5EP,XMOS XU316-1024-QF60A-C24,"xcore.ai USB 2.0 HS audio processor, 1.8 V I/O"
+U10,1,W25Q32JWSSIQ,SOIC-8_5.23x5.23mm_P1.27mm,Winbond W25Q32JWSSIQ (1.8 V),"32 Mbit QSPI boot flash, 1.8 V version"
+U11,1,74LVC1G04,SOT-23-5,TI SN74LVC1G04DBVR,Only one oscillator output is on at a time
+U12,1,74LVC1G157,SOT-23-6,"Nexperia 74LVC1G157GV,125","MCLK select: S=0 24.576 MHz, S=1 22.5792 MHz"
+U13,1,CS43131-CNZ,QFN-40-1EP_5x5mm_P0.4mm_EP3.6x3.6mm_ThermalVias,Cirrus Logic CS43131-CNZ,130 dB DAC with ground-centred headphone amp
+U14,1,TPS25751S,Texas_RSN_WQFN-32-1EP_4x4mm_P0.4mm_EP2.8x2.8mm,TI TPS25751SRSMR,"USB-C PD controller, phone port: sink, or 5 V source while charging"
+U15,1,TCA6408APWR,TSSOP-16_4.4x5mm_P0.65mm,TI TCA6408APWR,"I2C I/O expander, 1.8 V bus side, 3.3 V port side"
+U16,1,IS31FL3737B-QFLS4-TR,QFN-40-1EP_5x5mm_P0.4mm_EP3.6x3.6mm_ThermalVias,Lumissil IS31FL3737B-QFLS4-TR,"12 x 12 matrix LED driver, I2C, 8-bit PWM per LED, QFN-40 5x5"
+U17,1,TLV320ADC3120,WQFN-20-1EP_3x3mm_P0.4mm_EP1.7x1.7mm,TI TLV320ADC3120IRTER,"2-channel 106 dB audio ADC with mic bias, I2S/TDM, I2C"
+X1,1,24.576MHz,Oscillator_SMD_SeikoEpson_SG210-4Pin_2.5x2.0mm,SCTF SX2M24.576M20F30TNN,"Audio oscillator 24.576 MHz, 48 kHz family, output enable"
+X2,1,22.5792MHz,Oscillator_SMD_SeikoEpson_SG210-4Pin_2.5x2.0mm,SCTF SX2M22.5792M20F30TNN,"Audio oscillator 22.5792 MHz, 44.1 kHz family, output enable"
+Y1,1,24MHz,Crystal_SMD_3225-4Pin_3.2x2.5mm,YXC X322524MOB4SI,"24 MHz, 12 pF load, 10 ppm"
+
+"H1, H2, H3, H4",4,M2,MountingHole_2.2mm_M2,-,Mounting holes (no part)

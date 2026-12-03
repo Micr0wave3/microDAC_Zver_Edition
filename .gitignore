@@ -1,0 +1,14 @@
+# KiCad lock files, local history and backups
+~*.lck
+*.lck
+.history/
+*-backups/
+fp-info-cache
+*.kicad_prl
+
+# OS / editor clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+__pycache__/
+*.pyc

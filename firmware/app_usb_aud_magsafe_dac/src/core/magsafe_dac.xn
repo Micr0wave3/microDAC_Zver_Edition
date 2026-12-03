@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MagSafe hi-fi DAC rev 2.3: XU316-1024-QF60A, 24 MHz crystal, W25Q32JW boot flash -->
+<Network xmlns="http://www.xmos.com"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.xmos.com http://www.xmos.com">
+  <Type>Board</Type>
+  <Name>MagSafe Hi-Fi DAC rev 2.0</Name>
+
+  <Declarations>
+    <Declaration>tileref tile[2]</Declaration>
+  </Declarations>
+
+  <Packages>
+    <Package id="0" Type="XS3-UnA-1024-QF60A">
+      <Nodes>
+        <Node Id="0" InPackageId="0" Type="XS3-L16A-1024" Oscillator="24MHz" SystemFrequency="600MHz" ReferenceFrequency="100MHz">
+          <Boot>
+            <Source Location="bootFlash"/>
+          </Boot>
+          <Tile Number="0" Reference="tile[0]">
+            <!-- Boot flash: X0D01 (pin 3) CS, X0D10 (pin 5) CLK, X0D04-07 (pins 59, 1, 60, 2) IO0-3 -->
+            <Port Location="XS1_PORT_1B"  Name="PORT_SQI_CS"/>
+            <Port Location="XS1_PORT_1C"  Name="PORT_SQI_SCLK"/>
+            <Port Location="XS1_PORT_4B"  Name="PORT_SQI_SIO"/>
+
+            <!-- MCLK into the USB tile for the asynchronous feedback count: X0D11 (pin 7) -->
+            <Port Location="XS1_PORT_16B" Name="PORT_MCLK_COUNT"/>
+            <Port Location="XS1_PORT_1D"  Name="PORT_MCLK_IN_USB"/>
+
+            <!-- CS43131 control: X0D37 (pin 44) SCL, X0D38 (pin 45) SDA; declared in audiohw.xc -->
+
+            <!-- Media buttons (rev 3.0 order), active low: port 8D bits 3-7 = X0D39 play/pause (pin 47),
+                 X0D40 vol+ (46), X0D41 vol- (50), X0D42 next (48), X0D43 prev (51); declared in board_ctrl.xc -->
+          </Tile>
+          <Tile Number="1" Reference="tile[1]">
+            <!-- MCLK into the audio tile: X1D11 (pin 14) -->
+            <Port Location="XS1_PORT_1D"  Name="PORT_MCLK_IN"/>
+
+            <!-- I2S to the CS43131 (33 ohm series resistors on the board) -->
+            <Port Location="XS1_PORT_1B"  Name="PORT_I2S_LRCLK"/>   <!-- X1D01, pin 10 -->
+            <Port Location="XS1_PORT_1C"  Name="PORT_I2S_BCLK"/>    <!-- X1D10, pin 13 -->
+            <Port Location="XS1_PORT_1A"  Name="PORT_I2S_DAC0"/>    <!-- X1D00, pin 9 -->
+
+            <!-- rev 3.0: I2S from the headset ADC (TLV320ADC3120 SDOUT, 1k series) -->
+            <Port Location="XS1_PORT_1K"  Name="PORT_I2S_ADC0"/>    <!-- X1D34, pin 53 -->
+
+            <!-- X1D13 (pin 32) DAC reset and X1D22 (pin 39) MCLK select: declared in audiohw.xc -->
+          </Tile>
+        </Node>
+      </Nodes>
+    </Package>
+  </Packages>
+  <Nodes>
+    <Node Id="2" Type="device:" RoutingId="0x8000">
+      <Service Id="0" Proto="xscope_host_data(chanend c);">
+        <Chanend Identifier="c" end="3"/>
+      </Service>
+    </Node>
+  </Nodes>
+  <Links>
+    <!-- xSCOPE over the 2-wire link on the xSYS2 debug header -->
+    <Link Encoding="2wire" Delays="5clk" Flags="XSCOPE">
+      <LinkEndpoint NodeId="0" Link="XL0"/>
+      <LinkEndpoint NodeId="2" Chanend="1"/>
+    </Link>
+  </Links>
+  <ExternalDevices>
+    <Device NodeId="0" Tile="0" Class="SQIFlash" Name="bootFlash" PageSize="256" SectorSize="4096" NumPages="16384">
+      <Attribute Name="PORT_SQI_CS"   Value="PORT_SQI_CS"/>
+      <Attribute Name="PORT_SQI_SCLK" Value="PORT_SQI_SCLK"/>
+      <Attribute Name="PORT_SQI_SIO"  Value="PORT_SQI_SIO"/>
+    </Device>
+  </ExternalDevices>
+  <JTAGChain>
+    <JTAGDevice NodeId="0"/>
+  </JTAGChain>
+
+</Network>

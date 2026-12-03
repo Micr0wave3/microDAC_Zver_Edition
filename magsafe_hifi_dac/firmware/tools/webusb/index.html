@@ -1,0 +1,907 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MagSafe DAC Control</title>
+<meta name="description" content="Settings, custom EQ, hearing test and self-measurement for the MagSafe hi-fi DAC, over WebUSB.">
+<style>
+:root {
+  --bg: #f4f2ee; --panel: #fffdf9; --ink: #1c1b19; --ink2: #5b5852; --line: #e2ddd4; --soft: #efeae2;
+  --accent: #b4532a; --accent-ink: #fff; --ok: #2f7d4f; --warn: #a86b00; --bad: #b3261e;
+  --left: #2a62b4; --right: #c0392b; --grid: #e6e1d8; --grid2: #d2ccc1;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #151413; --panel: #1e1d1b; --ink: #ece8e1; --ink2: #a39e95; --line: #34322e; --soft: #282623;
+    --accent: #e07a4c; --accent-ink: #1a1a1a; --ok: #5cbf86; --warn: #e0a73c; --bad: #ef6b5f;
+    --left: #6c9ff0; --right: #f07466; --grid: #2c2a27; --grid2: #3d3a35;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #151413; --panel: #1e1d1b; --ink: #ece8e1; --ink2: #a39e95; --line: #34322e; --soft: #282623;
+  --accent: #e07a4c; --accent-ink: #1a1a1a; --ok: #5cbf86; --warn: #e0a73c; --bad: #ef6b5f;
+  --left: #6c9ff0; --right: #f07466; --grid: #2c2a27; --grid2: #3d3a35;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 var(--sans); }
+header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar { max-width: 1060px; margin: 0 auto; padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.brand { font-weight: 650; letter-spacing: .2px; margin-right: auto; }
+.brand small { display: block; font-weight: 400; color: var(--ink2); font-size: 12.5px; }
+nav { max-width: 1060px; margin: 0 auto; padding: 0 12px; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+nav button { flex: none; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--ink2);
+  padding: 9px 10px; font: inherit; cursor: pointer; }
+nav button.on { color: var(--ink); border-bottom-color: var(--accent); }
+main { max-width: 1060px; margin: 0 auto; padding: 16px; }
+section.tab { display: none; }
+section.tab.on { display: block; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .7px; color: var(--ink2); margin: 0 0 10px; font-weight: 600; }
+.card p { margin: 6px 0; color: var(--ink2); }
+.wide { grid-column: 1 / -1; }
+.row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--soft); flex-wrap: wrap; }
+.row:first-of-type { border-top: 0; }
+.row > label, .row > .k { flex: 1 1 140px; color: var(--ink); min-width: 0; }
+.row > .k small, .row > label small { display: block; color: var(--ink2); font-size: 12.5px; }
+.v { font-family: var(--mono); font-size: 13.5px; text-align: right; }
+button.b, .seg button { font: inherit; border: 1px solid var(--line); background: var(--soft); color: var(--ink);
+  padding: 7px 12px; border-radius: 7px; cursor: pointer; }
+button.b:hover { border-color: var(--grid2); }
+button.b.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.b:disabled { opacity: .45; cursor: default; }
+.seg { display: inline-flex; flex-wrap: wrap; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
+.seg button { border: 0; border-radius: 0; border-left: 1px solid var(--line); padding: 6px 10px; font-size: 13.5px; }
+.seg button:first-child { border-left: 0; }
+.seg button.on { background: var(--accent); color: var(--accent-ink); }
+select, input[type=number], input[type=text], textarea { font: inherit; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; }
+input[type=number] { width: 84px; font-family: var(--mono); font-size: 13.5px; }
+input[type=range] { width: 160px; accent-color: var(--accent); }
+textarea { width: 100%; min-height: 110px; font-family: var(--mono); font-size: 12.5px; }
+.sw, .row > label.sw { position: relative; width: 40px; height: 22px; flex: 0 0 40px; }
+.sw input { opacity: 0; width: 0; height: 0; }
+.sw span { position: absolute; inset: 0; background: var(--grid2); border-radius: 22px; transition: .15s; cursor: pointer; }
+.sw span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+.sw input:checked + span { background: var(--accent); }
+.sw input:checked + span::before { transform: translateX(18px); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 12px; padding: 2px 8px; border-radius: 20px; background: var(--soft); color: var(--ink2); border: 1px solid var(--line); }
+.chip.hot { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grid2); display: inline-block; margin-right: 6px; }
+.dot.ok { background: var(--ok); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.kpi { background: var(--soft); border-radius: 8px; padding: 9px 11px; min-width: 0; }
+.kpi b { display: block; font: 600 19px/1.2 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi span { font-size: 12px; color: var(--ink2); }
+canvas.plot { width: 100%; height: 240px; display: block; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+td, th { padding: 4px 4px; border-top: 1px solid var(--soft); text-align: left; }
+th { color: var(--ink2); font-weight: 500; font-size: 12.5px; }
+td input[type=number] { width: 74px; }
+.note { font-size: 13px; color: var(--ink2); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+.big { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.big button { flex: 1 1 150px; padding: 16px; font-size: 17px; }
+#banner { display: none; max-width: 1060px; margin: 12px auto 0; padding: 10px 14px; border-radius: 8px;
+  background: var(--soft); border: 1px solid var(--line); }
+#banner.show { display: block; }
+.hint { font-size: 12.5px; color: var(--ink2); margin-top: 6px; }
+.lr-key { display: inline-flex; gap: 12px; font-size: 12.5px; color: var(--ink2); }
+.lr-key i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 5px; }
+svg.wiring { width: 100%; max-width: 640px; height: auto; display: block; color: var(--ink); }
+svg.wiring text { fill: var(--ink); font: 13px var(--sans); }
+svg.wiring .w { stroke: var(--ink); stroke-width: 1.6; fill: none; }
+svg.wiring .p { fill: var(--soft); stroke: var(--ink2); }
+@media (max-width: 560px) { input[type=range] { width: 120px; } .row > label:not(.sw), .row > .k { flex: 1 1 55%; }
+  td input[type=number] { width: 62px; } td select { max-width: 96px; } }
+.scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand">MagSafe DAC Control<small id="sub">not connected</small></div>
+    <span id="live"><span class="dot"></span><span id="liveTxt">offline</span></span>
+    <button class="b primary" id="connect">Connect</button>
+  </div>
+  <nav id="tabs"></nav>
+</header>
+<div id="banner"></div>
+<main>
+
+<section class="tab on" id="t-overview">
+  <div class="grid">
+    <div class="card wide"><h2>Now</h2>
+      <div class="kpis" id="kpis"></div>
+      <div class="chips" id="chips" style="margin-top:12px"></div>
+    </div>
+    <div class="card"><h2>Output</h2><div id="ov-out"></div></div>
+    <div class="card"><h2>DSP</h2><div id="ov-dsp"></div></div>
+    <div class="card"><h2>Listening</h2><div id="ov-listen"></div></div>
+    <div class="card"><h2>Headset</h2><div id="ov-hs"></div></div>
+  </div>
+</section>
+
+<section class="tab" id="t-sound">
+  <div class="grid">
+    <div class="card"><h2>Space</h2><div id="sound-space"></div></div>
+    <div class="card"><h2>DAC</h2><div id="sound-dac"></div></div>
+    <div class="card"><h2>Hearing safety</h2><div id="sound-safety"></div></div>
+    <div class="card"><h2>Power and behaviour</h2><div id="sound-misc"></div></div>
+  </div>
+</section>
+
+<section class="tab" id="t-eq">
+  <div class="grid">
+    <div class="card wide"><h2>EQ</h2>
+      <div class="row"><span class="k">Active EQ</span><span class="seg" id="eqSel"></span></div>
+      <canvas class="plot" id="eqPlot"></canvas>
+      <div class="lr-key"><span><i style="background:var(--accent)"></i>custom bands + pre-amp</span><span><i style="background:var(--ink2)"></i>selected preset</span></div>
+    </div>
+    <div class="card wide"><h2>Custom bands (up to ten)</h2>
+      <div class="scroll"><table><thead><tr><th>#</th><th>Type</th><th>Hz</th><th>Gain dB</th><th>Q</th></tr></thead><tbody id="bands"></tbody></table></div>
+      <div class="row"><span class="k">Pre-amp<small>keep it at or below minus the largest boost</small></span>
+        <input type="number" id="preamp" step="0.1" max="0" min="-30" value="0"></div>
+      <div class="row" style="gap:8px">
+        <button class="b" id="eqRead">Read from the DAC</button>
+        <button class="b" id="eqClear">Clear</button>
+        <button class="b primary" id="eqSend">Send to the DAC and use it</button>
+      </div>
+    </div>
+    <div class="card wide"><h2>AutoEQ import</h2>
+      <p>Paste a ParametricEQ.txt from AutoEQ (or pick the file). Up to ten filters are kept, the largest first.</p>
+      <textarea id="autoeq" placeholder="Preamp: -6.4 dB&#10;Filter 1: ON LSC Fc 105 Hz Gain 5.8 dB Q 0.70&#10;Filter 2: ON PK Fc 2800 Hz Gain -3.1 dB Q 1.41"></textarea>
+      <div class="row" style="gap:8px"><input type="file" id="autoeqFile" accept=".txt,text/plain"><button class="b" id="autoeqLoad">Put into the table</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="tab" id="t-hearing">
+  <div class="grid">
+    <div class="card wide"><h2>Hearing test</h2>
+      <p>Finds the quietest beeps you can hear at eight frequencies in each ear, using your headphones and this DAC,
+      and turns the result into a personal EQ. It is not a medical test: it shows how you hear through these
+      headphones, which is what an EQ can use.</p>
+      <p>Before you start: a quiet room, music paused, the phone or computer volume where you usually listen. Don't change
+      the volume during the test. Each step plays three short beeps in one ear; say whether you heard them.</p>
+      <div class="row"><span class="k">Test</span><span class="seg" id="htEars"></span></div>
+      <div class="row" style="gap:8px"><button class="b primary" id="htStart">Start</button><button class="b" id="htStop" disabled>Stop</button>
+        <span class="note" id="htState"></span></div>
+      <div class="big" id="htAnswer" style="display:none">
+        <button class="b primary" id="htYes">I heard it</button>
+        <button class="b" id="htNo">I heard nothing</button>
+        <button class="b" id="htAgain">Play again</button>
+      </div>
+    </div>
+    <div class="card wide"><h2>Your thresholds</h2>
+      <canvas class="plot" id="agPlot"></canvas>
+      <div class="lr-key"><span><i style="background:var(--left)"></i>left</span><span><i style="background:var(--right)"></i>right</span>
+        <span>up = quieter beeps heard, relative to your best point</span></div>
+      <div class="hint" id="agNote"></div>
+    </div>
+    <div class="card wide"><h2>Personal EQ</h2>
+      <div class="row"><label for="peStrength">Strength<small>how much of the difference to make up (a half is the usual starting point)</small></label>
+        <input type="range" id="peStrength" min="0" max="100" value="50"><span class="v" id="peStrengthV">50 %</span></div>
+      <div class="row"><label for="peBal">Ear balance<small>+ makes the right ear louder</small></label>
+        <input type="range" id="peBal" min="-12" max="12" value="0"><span class="v" id="peBalV">0.0 dB</span></div>
+      <canvas class="plot" id="pePlot"></canvas>
+      <div class="row" style="gap:8px">
+        <button class="b primary" id="peSend" disabled>Send to the DAC and switch it on</button>
+        <span class="k">Personal EQ in the DAC</span><label class="sw"><input type="checkbox" id="peOn"><span></span></label>
+      </div>
+      <div class="hint">Boosts are 0 to +12 dB per band. The DAC takes the largest boost off the digital level and gives it back
+        with its volume, so nothing clips; at full phone volume the music is that much quieter.</div>
+    </div>
+  </div>
+</section>
+
+<section class="tab" id="t-measure">
+  <div class="grid">
+    <div class="card wide"><h2>Loopback plug</h2>
+      <svg class="wiring" viewBox="0 0 520 210" role="img" aria-label="Loopback plug wiring">
+        <rect class="p" x="10" y="70" width="150" height="70" rx="6"/>
+        <text x="20" y="62">4-pole 3.5 mm plug (CTIA)</text>
+        <text x="22" y="92">tip: left</text><text x="22" y="110">ring 1: right</text><text x="22" y="128">ring 2: ground</text>
+        <text x="96" y="146">sleeve: mic</text>
+        <path class="w" d="M160 88 H200"/><rect class="p" x="200" y="80" width="40" height="16"/><text x="200" y="76">10 µF</text>
+        <path class="w" d="M240 88 H270"/><rect class="p" x="270" y="80" width="46" height="16"/><text x="278" y="76">10 k</text>
+        <path class="w" d="M160 106 H190 V120 H200"/><rect class="p" x="200" y="112" width="40" height="16"/><text x="200" y="146">10 µF</text>
+        <path class="w" d="M240 120 H270"/><rect class="p" x="270" y="112" width="46" height="16"/><text x="278" y="146">10 k</text>
+        <path class="w" d="M316 88 H360 V180 H160 V142"/><path class="w" d="M316 120 H360"/>
+        <path class="w" d="M360 140 H400"/><rect class="p" x="400" y="132" width="46" height="16"/><text x="404" y="128">4.7 k</text>
+        <path class="w" d="M446 140 H480 V124 H160"/>
+        <circle cx="360" cy="140" r="3" fill="currentColor"/><circle cx="360" cy="120" r="3" fill="currentColor"/>
+        <text x="372" y="196">sleeve node</text><text x="452" y="118">to ring 2</text>
+      </svg>
+      <p>About −20 dB into the headset mic input, and the 4.7 k makes the jack see a headset mic. Electrolytic caps: + towards
+        the sleeve (it sits at about 1.8 V). Film or ceramic are fine too.</p>
+      <p class="note">What it measures is the DAC, the headphone amplifier and the mic input together. The mic input's coupling
+        capacitor takes about 2 dB off at 20 Hz (the correction below takes it out), and its noise and distortion set the floor:
+        THD+N near −90 dB means the analogue path is as good as this method can see. Use a 44.1 or 48 kHz stream.</p>
+    </div>
+    <div class="card"><h2>Run</h2>
+      <div class="row" style="gap:8px"><button class="b primary" id="msStart">Measure</button><button class="b" id="msAbort">Stop</button>
+        <label class="note"><input type="checkbox" id="msForce"> run without a mic line seen</label></div>
+      <div class="row"><span class="k">State</span><span class="v" id="msState">—</span></div>
+      <div class="row"><span class="k">1 kHz at the ADC</span><span class="v" id="msLvl">—</span></div>
+      <div class="row"><span class="k">THD+N at 1 kHz</span><span class="v" id="msThd">—</span></div>
+      <div class="row"><span class="k">Noise floor</span><span class="v" id="msNoise">—</span></div>
+      <div class="row"><span class="k">Balance (R − L)</span><span class="v" id="msBal">—</span></div>
+      <div class="row"><span class="k">Mic gain used</span><span class="v" id="msGain">—</span></div>
+      <div class="row"><label for="msCorr">Correct for the mic input's 14 Hz coupling</label><label class="sw"><input type="checkbox" id="msCorr" checked><span></span></label></div>
+    </div>
+    <div class="card wide"><h2>Frequency response</h2><canvas class="plot" id="frPlot"></canvas>
+      <div class="lr-key"><span><i style="background:var(--left)"></i>left</span><span><i style="background:var(--right)"></i>right</span><span>dB re 1 kHz</span></div></div>
+    <div class="card wide"><h2>THD+N</h2><canvas class="plot" id="thdPlot"></canvas>
+      <div class="lr-key"><span><i style="background:var(--left)"></i>left</span><span><i style="background:var(--right)"></i>right</span><span>dB re the tone, bandwidth half the sample rate</span></div></div>
+  </div>
+</section>
+
+<section class="tab" id="t-display">
+  <div class="grid">
+    <div class="card"><h2>Display</h2><div id="disp-main"></div></div>
+    <div class="card"><h2>Scale and brightness</h2><div id="disp-scale"></div></div>
+    <div class="card"><h2>Overlays</h2><div id="disp-ov"></div></div>
+  </div>
+</section>
+
+<section class="tab" id="t-mic">
+  <div class="grid">
+    <div class="card"><h2>Headset mic</h2><div id="mic-main"></div></div>
+    <div class="card"><h2>Call clean-up</h2><div id="mic-clean"></div></div>
+    <div class="card"><h2>Live</h2><div id="mic-live"></div></div>
+  </div>
+</section>
+
+<section class="tab" id="t-device">
+  <div class="grid">
+    <div class="card"><h2>Test generator</h2><div id="dev-gen"></div></div>
+    <div class="card"><h2>Housekeeping</h2>
+      <div class="row" style="gap:8px"><button class="b" data-act="1">Save settings now</button>
+        <button class="b" data-act="2">Forget headphone profiles</button><button class="b" data-act="3">Reset the listening dose</button></div>
+      <div id="dev-info"></div>
+    </div>
+    <div class="card wide"><h2>Raw telemetry</h2><pre id="raw" style="font:12px/1.4 var(--mono);white-space:pre-wrap;margin:0;color:var(--ink2)"></pre></div>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------ protocol (devcon.h, board.h) */
+const VID = 0x20b1, PID = 0x0016;
+const DC = {INFO: 0x60, TEL: 0x61, PARAM: 0x62, BAND: 0x63, ACTION: 0x64, EQ: 0x65, PERS: 0x66, BLOCK: 0x67};
+const P = {trim: 1, eq: 2, xfeed: 3, loud: 4, balance: 5, mono: 6, swap: 7, inv_l: 8, inv_r: 9, filter: 10, sens: 11,
+  limit: 12, limit_db: 13, agc: 14, agc_db: 15, comp: 16, custom_preamp: 32, custom_count: 33, gen_mode: 40,
+  gen_freq: 41, gen_level: 42, gen_ch: 43, spectrum: 44, idle_s: 47, pause_unplug: 48, auto_gain: 49, hpf: 50,
+  dsp_off: 51, display: 52, disp_bright: 53, disp_peak: 54, disp_top: 55, disp_step: 56, mic_gain: 57, mic: 58,
+  remote: 59, upsample: 60, mic_hpf: 61, mic_gate: 62, mic_agc: 63, disp_mode: 64, disp_idle: 65, disp_overlay: 66,
+  pers: 67, gen_trigger: 68, mic_target: 69};
+const T = {FS: 0, STATUS: 1, LOAD: 2, RANGE: 3, HOSTVOL: 4, DACVOL: 5, PROF: 6, PREGAIN: 10, LOUD: 11, LIM_THR: 12,
+  LIM_GR: 13, AGC_GR: 14, COMP_GR: 15, TICKS_EQ: 16, TICKS_ST: 17, FRAME: 18, OVER: 19, PK_L: 20, PK_R: 21, CLIPS: 22,
+  BITS: 23, PPM: 24, SPL: 25, DOSE: 26, DOSE_PM: 27, I2C: 28, GEN: 29, UP: 30, PLAY: 31, SPEC: 32, LOST: 42, VER: 43,
+  HS: 44, MIC_MV: 45, MIC: 46, UPS: 47, I2S: 48, TICKS_UPS: 49, MIC_PROC: 50, MEAS: 51, LEVELS: 52};
+const T0 = {PD: 0, PDF: 1, STORE: 3, DISP: 14, UI: 15, OPTS: 16, PERS: 17};
+const ST = ["plugged", "playing", "hi-res", "DoP", "44.1 family", "amp on", "crossfeed", "DSP bypassed", "loudness",
+  "compressor", "limiting", "dose used up", "overload", "generator", "muted", "processing", "display", "headset",
+  "upsampling", "speakers", "personal EQ", "measuring", "clipped"];
+const PRESETS = [
+  {name: "Flat", pre: 0, b: []},
+  {name: "Warm", pre: -3, b: [[2, 120, 3, .707], [3, 7000, -2, .707]]},
+  {name: "Bass", pre: -6, b: [[2, 90, 6, .707], [1, 300, -1.5, 1]]},
+  {name: "Vocal", pre: -2, b: [[1, 2200, 2, 1], [2, 150, -2, .707]]},
+  {name: "Smooth", pre: 0, b: [[1, 6500, -3, 2], [3, 10000, -1.5, .707]]},
+];
+const BTYPES = ["off", "peak", "low shelf", "high shelf", "low-pass", "high-pass"];
+const PERS_HZ = [250, 500, 1000, 2000, 3000, 4000, 6000, 8000];
+const MEAS_HZ = [20, 25, 31, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600,
+  2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000];
+const MEAS_STATES = ["idle", "preparing", "setting the mic gain", "left channel", "right channel", "noise floor", "done", "failed"];
+const MEAS_ERRORS = ["", "no 4-pole plug with a mic line in the jack", "nothing comes back (check the plug)",
+  "too loud even at the lowest gain", "stopped", "no stream rate: start playing (or open the audio device) first", "timed out"];
+/* ISO 226:2003 hearing threshold, relative to 1 kHz, at the test frequencies */
+const REF_SHAPE = [9.0, 2.0, 0.0, -3.7, -7.9, -7.8, 2.0, 10.2];
+
+/* ------------------------------------------------------------------ helpers */
+const $ = id => document.getElementById(id);
+const s32 = v => v | 0;
+const s16 = v => (v & 0x8000) ? (v & 0xFFFF) - 65536 : v & 0xFFFF;
+const s8 = v => (v & 0x80) ? (v & 0xFF) - 256 : v & 0xFF;
+const cdb = v => (s32(v) <= -100000) ? "−∞" : (s32(v) / 100).toFixed(1);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const c of kids) e.append(c);
+  return e;
+}
+function banner(msg, cls) {
+  const b = $("banner");
+  b.textContent = msg || "";
+  b.className = msg ? "show " + (cls || "") : "";
+}
+function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem("msdac." + k)); localStorage.setItem("msdac." + k, JSON.stringify(v)); } catch (e) { return null; } }
+
+/* ------------------------------------------------------------------ USB */
+let dev = null, tw = 53, t0w = 18, tel = null, tel0 = null, fw = 0, proto = 0;
+let busy = Promise.resolve();
+function q(fn) { const p = busy.then(fn, fn); busy = p.catch(() => {}); return p; }
+async function ctlIn(req, value, len) {
+  return q(async () => {
+    const r = await dev.controlTransferIn({requestType: "vendor", recipient: "device", request: req, value: value, index: 0}, len);
+    if (r.status !== "ok") throw new Error("request " + req.toString(16) + ": " + r.status);
+    return r.data;
+  });
+}
+async function ctlOut(req, value, index, data) {
+  for (let tries = 0; tries < 6; tries++) {
+    try {
+      return await q(async () => {
+        const r = await dev.controlTransferOut({requestType: "vendor", recipient: "device", request: req, value: value & 0xFFFF,
+          index: index & 0xFFFF}, data || new Uint8Array(0));
+        if (r.status !== "ok") throw new Error("stall");
+        return r;
+      });
+    } catch (e) { await new Promise(r => setTimeout(r, 30)); }       /* the console queue is full: try again */
+  }
+  throw new Error("the DAC did not take request " + req.toString(16));
+}
+const setp = (name, v) => ctlOut(DC.PARAM, P[name], v | 0).catch(e => banner(e.message, "bad"));
+
+async function connect() {
+  if (!navigator.usb) { banner("This browser has no WebUSB. Use Chrome or Edge on a computer or on Android, with the page opened over https:// or from localhost.", "warn"); return; }
+  try {
+    dev = await navigator.usb.requestDevice({filters: [{vendorId: VID, productId: PID}]});
+    await openDev();
+  } catch (e) { if (e.name !== "NotFoundError") banner("Could not open the DAC: " + e.message, "bad"); }
+}
+async function openDev() {
+  await dev.open();
+  if (dev.configuration === null) await dev.selectConfiguration(1);
+  /* the DFU interface carries the WinUSB binding Windows needs; elsewhere claiming it is harmless */
+  for (const itf of dev.configuration.interfaces)
+    if (itf.alternates.some(a => a.interfaceClass === 0xFE && a.interfaceSubclass === 1)) {
+      try { await dev.claimInterface(itf.interfaceNumber); } catch (e) { /* not needed on this system */ }
+    }
+  const v = new DataView((await ctlIn(DC.INFO, 0, 20)).buffer);
+  if (v.getUint32(0, true) !== 0x4344534D) throw new Error("not a MagSafe DAC console");
+  fw = v.getUint32(4, true); proto = v.getUint32(8, true); tw = v.getUint32(12, true); t0w = v.getUint32(16, true);
+  $("sub").textContent = "firmware " + (fw >> 16) + "." + (fw >> 8 & 255) + "." + (fw & 255) + (proto < 2 ? " (needs 3.2 for most of this page)" : "");
+  $("connect").textContent = "Connected";
+  $("connect").disabled = true;
+  banner("");
+  poll();
+  readEq();
+}
+navigator.usb && navigator.usb.addEventListener("disconnect", e => {
+  if (dev && e.device === dev) { dev = null; tel = null; $("connect").disabled = false; $("connect").textContent = "Connect";
+    $("sub").textContent = "not connected"; live(false); }
+});
+navigator.usb && navigator.usb.getDevices().then(ds => { const d = ds.find(x => x.vendorId === VID && x.productId === PID); if (d) { dev = d; openDev().catch(() => { dev = null; }); } });
+
+let pollT = null;
+async function poll() {
+  clearTimeout(pollT);
+  if (!dev) return;
+  try {
+    const dv = new DataView((await ctlIn(DC.TEL, 0, 4 * (tw + t0w))).buffer);
+    const w = []; for (let i = 0; i < dv.byteLength / 4; i++) w.push(dv.getUint32(4 * i, true));
+    tel = w.slice(0, tw); tel0 = w.slice(tw);
+    live(true);
+    render();
+  } catch (e) { live(false); }
+  pollT = setTimeout(poll, 500);
+}
+function live(on) { document.querySelector("#live .dot").className = "dot" + (on ? " ok" : ""); $("liveTxt").textContent = on ? "live" : "offline"; }
+async function block(id, words) {
+  const dv = new DataView((await ctlIn(DC.BLOCK, id, 4 * words)).buffer);
+  const w = []; for (let i = 0; i < dv.byteLength / 4; i++) w.push(dv.getUint32(4 * i, true));
+  return w;
+}
+
+/* ------------------------------------------------------------------ decoded state */
+function prof() {
+  if (!tel) return null;
+  const w0 = tel[T.PROF], w1 = tel[T.PROF + 1], w2 = tel[T.PROF + 2];
+  return {trim: w0 >> 16 & 255, eq: w0 >> 24 & 15, xfeed: w0 >> 28 & 3, loud: w0 >> 30 & 1, balance: s8(w1),
+    flags: w1 >> 8 & 255, filter: w1 >> 16 & 15, sens: w1 >>> 24, lim_db: w2 & 255, agc_db: w2 >> 8 & 255};
+}
+const stat = b => tel ? (tel[T.STATUS] >>> b) & 1 : 0;
+
+/* ------------------------------------------------------------------ controls (each reads its value back from the telemetry) */
+const controls = [];
+function seg(host, label, hint, options, get, set) {
+  const s = el("span", {class: "seg"});
+  options.forEach(([v, t]) => s.append(el("button", {onclick: () => set(v), "data-v": v}, t)));
+  host.append(el("div", {class: "row"}, el("span", {class: "k"}, label, hint ? el("small", {}, hint) : ""), s));
+  controls.push(() => { const cur = get(); for (const b of s.children) b.classList.toggle("on", cur !== null && String(cur) === b.dataset.v); });
+}
+function toggle(host, label, hint, get, set) {
+  const i = el("input", {type: "checkbox"});
+  i.addEventListener("change", () => set(i.checked ? 1 : 0));
+  host.append(el("div", {class: "row"}, el("label", {}, label, hint ? el("small", {}, hint) : ""), el("label", {class: "sw"}, i, el("span"))));
+  controls.push(() => { const v = get(); if (v !== null && document.activeElement !== i) i.checked = !!v; i.indeterminate = v === null; });
+}
+function slider(host, label, hint, min, max, step, fmt, get, set) {
+  const r = el("input", {type: "range", min, max, step}), v = el("span", {class: "v"}, "—");
+  let t = null, held = false;
+  r.addEventListener("input", () => { held = true; v.textContent = fmt(+r.value); clearTimeout(t); t = setTimeout(() => { set(+r.value); held = false; }, 180); });
+  host.append(el("div", {class: "row"}, el("label", {}, label, hint ? el("small", {}, hint) : ""), r, v));
+  controls.push(() => { const x = get(); if (x === null || held) return; r.value = x; v.textContent = fmt(x); });
+}
+function number(host, label, hint, min, max, step, get, set) {
+  const n = el("input", {type: "number", min, max, step});
+  n.addEventListener("change", () => set(+n.value));
+  host.append(el("div", {class: "row"}, el("label", {}, label, hint ? el("small", {}, hint) : ""), n));
+  controls.push(() => { const x = get(); if (x !== null && document.activeElement !== n) n.value = x; });
+}
+function readout(host, label, fn) {
+  const v = el("span", {class: "v"}, "—");
+  host.append(el("div", {class: "row"}, el("span", {class: "k"}, label), v));
+  controls.push(() => { if (tel) v.textContent = fn(); });
+}
+/* settings the DAC does not report: remember what this page last sent */
+const sent = store("sent") || {};
+function sendRemember(name, v) { sent[name] = v; store("sent", sent); render(); return setp(name, v); }
+
+function buildControls() {
+  const pf = () => prof();
+  const F = (b) => () => { const p = pf(); return p ? (p.flags >> b) & 1 : null; };
+  /* sound */
+  seg($("sound-space"), "Crossfeed", "speakers: a stereo pair in a small room, up to 96 kHz", [[0, "off"], [1, "bs2b"], [2, "head"], [3, "speakers"]],
+    () => pf() && pf().xfeed, v => setp("xfeed", v));
+  toggle($("sound-space"), "Loudness", "bass and treble lift at low volume", () => pf() && pf().loud, v => setp("loud", v));
+  toggle($("sound-space"), "Mono", null, F(0), v => setp("mono", v));
+  slider($("sound-space"), "Balance", "+ = right louder", -40, 40, 1, x => (x / 2).toFixed(1) + " dB", () => pf() && pf().balance, v => setp("balance", v));
+  toggle($("sound-space"), "Commute compressor", "evens out loud and quiet passages", F(6), v => setp("comp", v));
+  seg($("sound-dac"), "Filter", null, [[0, "fast lin"], [1, "slow lin"], [2, "fast min"], [3, "slow min"], [4, "NOS"]],
+    () => pf() && pf().filter, v => setp("filter", v));
+  toggle($("sound-dac"), "Upsampling", "the DAC runs at 352.8 / 384 kHz; DoP and the measurement stay at the stream rate",
+    () => tel ? tel[T.UPS] & 1 : null, v => setp("upsample", v));
+  slider($("sound-dac"), "Trim", "extra attenuation in the DAC", 0, 80, 1, x => (x ? "−" : "") + (x / 2).toFixed(1) + " dB", () => pf() && pf().trim, v => setp("trim", v));
+  toggle($("sound-dac"), "Swap left and right", null, F(1), v => setp("swap", v));
+  toggle($("sound-dac"), "Invert left", null, F(2), v => setp("inv_l", v));
+  toggle($("sound-dac"), "Invert right", null, F(3), v => setp("inv_r", v));
+  toggle($("sound-dac"), "DC-blocking high-pass", null, () => sent.hpf ?? null, v => sendRemember("hpf", v));
+  toggle($("sound-dac"), "Force bit-exact", "no DSP at all", () => sent.dsp_off ?? null, v => sendRemember("dsp_off", v));
+  toggle($("sound-safety"), "Peak limiter", null, F(4), v => setp("limit", v));
+  number($("sound-safety"), "Peak limit", "dB SPL (estimated)", 70, 130, 1, () => pf() && pf().lim_db, v => setp("limit_db", v));
+  toggle($("sound-safety"), "Average limiter", null, F(5), v => setp("agc", v));
+  number($("sound-safety"), "Average limit", "dB SPL (estimated)", 60, 110, 1, () => pf() && pf().agc_db, v => setp("agc_db", v));
+  number($("sound-safety"), "Headphone sensitivity", "dB SPL per Vrms; 0 = guess from the load", 0, 140, 1, () => pf() && pf().sens, v => setp("sens", v));
+  number($("sound-misc"), "Amplifier off after silence", "seconds", 5, 3600, 1, () => sent.idle_s ?? 60, v => sendRemember("idle_s", v));
+  toggle($("sound-misc"), "Pause when unplugged", null, () => sent.pause_unplug ?? 1, v => sendRemember("pause_unplug", v));
+  toggle($("sound-misc"), "Full scale from the load", "auto gain", () => sent.auto_gain ?? 1, v => sendRemember("auto_gain", v));
+  /* display */
+  const ui = () => tel0 ? tel0[T0.UI] : null, dop = () => tel0 ? (tel0[T0.OPTS] >>> 16) & 255 : null;
+  toggle($("disp-main"), "Display on", "also NEXT + PREV held 5 s", () => tel0 ? tel0[T0.DISP] & 1 : null, v => setp("display", v));
+  seg($("disp-main"), "Mode", "also NEXT + PREV held 0.5-5 s", [[0, "spectrum"], [1, "VU"], [2, "peak"], [3, "spectrogram"], [4, "beat"], [5, "life"]],
+    () => dop() === null ? null : dop() & 7, v => setp("disp_mode", v));
+  toggle($("disp-main"), "Game of Life when idle", "10 s after the music stops, for 5 minutes", () => dop() === null ? null : !(dop() & 8), v => setp("disp_idle", v));
+  slider($("disp-scale"), "Brightness", null, 1, 8, 1, x => String(x), () => ui() === null ? null : ((ui() >> 8 & 15) || 5), v => setp("disp_bright", v));
+  toggle($("disp-scale"), "Peak dots", null, () => ui() === null ? null : !(ui() & 2), v => setp("disp_peak", v));
+  slider($("disp-scale"), "Red LED at", "spectrum: band level that lights it", -30, 0, 1, x => x + " dBFS",
+    () => ui() === null ? null : ((ui() >> 16 & 255) ? 1 - (ui() >> 16 & 255) : -6), v => setp("disp_top", v));
+  slider($("disp-scale"), "Step", "dB per LED", 2, 10, 1, x => x + " dB", () => ui() === null ? null : ((ui() >>> 24 & 15) || 5), v => setp("disp_step", v));
+  const ovs = [[1, "Volume bar when the volume changes"], [2, "EQ curve on a preset change"], [4, "Battery when charging the phone starts"], [8, "Red column on clipping"]];
+  for (const [bit, name] of ovs)
+    toggle($("disp-ov"), name, null, () => dop() === null ? null : !((dop() >> 4) & bit), v => {
+      let cur = dop() === null ? 15 : (~(dop() >> 4)) & 15;
+      cur = v ? cur | bit : cur & ~bit;
+      setp("disp_overlay", cur);
+    });
+  /* mic */
+  const mic = () => tel ? tel[T.MIC] : null, mp = () => tel ? tel[T.MIC_PROC] : null;
+  toggle($("mic-main"), "Mic to the phone", null, () => mic() === null ? null : mic() >> 8 & 1, v => setp("mic", v));
+  toggle($("mic-main"), "Remote keys", null, () => mic() === null ? null : mic() >> 9 & 1, v => setp("remote", v));
+  slider($("mic-main"), "Mic gain", "analogue, in the ADC", 0, 42, 1, x => x + " dB", () => mic() === null ? null : mic() & 255, v => setp("mic_gain", v));
+  toggle($("mic-clean"), "High-pass", "100 Hz: rumble, handling, wind", () => mp() === null ? null : mp() >> 17 & 1, v => setp("mic_hpf", v));
+  toggle($("mic-clean"), "Noise gate", "15 dB down between words; learns the room in 1.5 s", () => mp() === null ? null : mp() >> 18 & 1, v => setp("mic_gate", v));
+  toggle($("mic-clean"), "Automatic level", "−6 to +15 dB on speech", () => mp() === null ? null : mp() >> 19 & 1, v => setp("mic_agc", v));
+  slider($("mic-clean"), "Speech level", "what the automatic level aims for", -30, -10, 1, x => x + " dBFS", () => mp() === null ? null : -(mp() >>> 24), v => setp("mic_target", v));
+  readout($("mic-live"), "Headset", () => ["nothing", "settling", "3-pole (no mic)", "headset with a mic"][tel[T.HS] & 3]);
+  readout($("mic-live"), "Mic", () => (tel[T.HS] >> 5 & 1) ? "live" : "gated");
+  readout($("mic-live"), "Clean-up gain now", () => (s16(tel[T.MIC_PROC]) / 10).toFixed(1) + " dB" + ((tel[T.MIC_PROC] >> 16 & 1) ? " (gate closed)" : ""));
+  readout($("mic-live"), "Peak", () => { const p = tel[T.MIC] >>> 16; return p === 0xFFFF ? "−∞" : (-p / 10).toFixed(1) + " dBFS"; });
+  readout($("mic-live"), "Contact voltage", () => s32(tel[T.MIC_MV]) + " mV");
+  /* device: generator */
+  const g = $("dev-gen");
+  seg(g, "Signal", null, [[0, "off"], [1, "sine"], [2, "pink"], [3, "white"], [4, "L/R"], [5, "polarity"], [6, "sweep"]],
+    () => tel ? tel[T.GEN] & 255 : null, v => setp("gen_mode", v));
+  number(g, "Frequency", "Hz", 10, 40000, 1, () => tel ? tel[T.GEN] >>> 16 : null, v => setp("gen_freq", v));
+  number(g, "Level", "dBFS (careful: this goes straight to your ears)", -120, 0, 1, () => sent.gen_level ?? -20, v => sendRemember("gen_level", v));
+  seg(g, "Channels", null, [[1, "left"], [2, "right"], [3, "both"]], () => tel ? tel[T.GEN] >> 8 & 3 : null, v => setp("gen_ch", v));
+  /* overview */
+  readout($("ov-out"), "Load", () => { const o = s32(tel[T.LOAD]); return (o >= 0 ? o + " Ω" : "unknown") + ", " + ["1 V", "1.41 V", "1.73 V"][Math.min(tel[T.RANGE], 2)] + " full scale"; });
+  readout($("ov-out"), "Phone volume", () => { const h = tel[T.HOSTVOL]; return "−" + ((h & 255) / 2).toFixed(1) + " / −" + ((h >> 8 & 255) / 2).toFixed(1) + " dB" + ((h >> 16 & 1) ? " muted" : ""); });
+  readout($("ov-out"), "DAC volume", () => { const d = tel[T.DACVOL]; return "−" + ((d & 255) / 2).toFixed(1) + " / −" + ((d >> 8 & 255) / 2).toFixed(1) + " dB"; });
+  readout($("ov-out"), "Peak since last look", () => cdb(tel[T.PK_L]) + " / " + cdb(tel[T.PK_R]) + " dBFS, " + tel[T.CLIPS] + " clipped");
+  readout($("ov-out"), "Output RMS (last second)", () => { const l = tel[T.LEVELS]; const f = x => x === 0xFFFF ? "−∞" : (-x / 10).toFixed(1); return f(l & 0xFFFF) + " / " + f(l >>> 16) + " dBFS"; });
+  readout($("ov-dsp"), "Pre-gain, loudness", () => cdb(tel[T.PREGAIN]) + " dB, +" + cdb(tel[T.LOUD]) + " dB");
+  readout($("ov-dsp"), "Headroom not given back", () => cdb(tel[T.LOST]) + " dB");
+  readout($("ov-dsp"), "Load per frame", () => { const f = tel[T.FRAME] || 1; return "EQ " + Math.round(100 * (tel[T.TICKS_EQ] & 0xFFFF) / f) + "/" + Math.round(100 * (tel[T.TICKS_EQ] >>> 16) / f) + " %, stereo " + Math.round(100 * (tel[T.TICKS_ST] & 0xFFFF) / f) + " %, upsampler " + Math.round(100 * tel[T.TICKS_UPS] / f) + " %"; });
+  readout($("ov-dsp"), "Upsampling", () => { const u = tel[T.UPS]; const h = ["DoP", "measuring", "overload"].filter((n, i) => u >> 8 & (1 << i)); return (u & 1 ? "on" : "off") + ", ×" + (u >> 4 & 15) + (h.length ? " (held: " + h.join(", ") + ")" : "") + ", " + (u >>> 16) + " late"; });
+  readout($("ov-dsp"), "Limiter / average / compressor", () => cdb(tel[T.LIM_GR]) + " / " + cdb(tel[T.AGC_GR]) + " / " + cdb(tel[T.COMP_GR]) + " dB");
+  readout($("ov-listen"), "Level now", () => cdb(tel[T.SPL]) + " dB(A) SPL (estimate)");
+  readout($("ov-listen"), "This week's dose", () => (tel[T.DOSE_PM] / 10).toFixed(1) + " % (" + Math.round(tel[T.PLAY] / 60) + " min listened)");
+  readout($("ov-listen"), "Oscillator", () => (s32(tel[T.PPM]) / 100).toFixed(2) + " ppm");
+  readout($("ov-hs"), "State", () => ["nothing in the jack", "settling", "3-pole (no mic)", "headset with a mic"][tel[T.HS] & 3]);
+  readout($("ov-hs"), "Mic", () => ((tel[T.MIC] >> 8 & 1) ? "on" : "off") + ", " + (tel[T.MIC] & 255) + " dB gain");
+  readout($("ov-hs"), "Remote presses", () => String(tel[T.HS] >>> 16));
+  readout($("dev-info"), "Firmware", () => (fw >> 16) + "." + (fw >> 8 & 255) + "." + (fw & 255) + ", console protocol " + proto);
+  readout($("dev-info"), "Uptime", () => Math.round(tel[T.UP] / 60) + " min");
+  readout($("dev-info"), "Settings store", () => tel0 ? "boot " + tel0[T0.STORE] + ", " + tel0[T0.STORE + 2] + " writes, " + tel0[T0.STORE + 5] + " profiles" + ((tel0[T0.STORE + 4] & 0x80000000) ? ", NO DATA PARTITION" : "") : "—");
+  readout($("dev-info"), "I²C errors", () => String(tel[T.I2C]));
+  document.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => ctlOut(DC.ACTION, +b.dataset.act, 0)));
+}
+
+function render() {
+  if (!tel) return;
+  const fs = tel[T.FS], i2s = tel[T.I2S] || fs;
+  const k = [
+    [fs ? (fs / 1000).toFixed(1) + " kHz" : "—", "stream"],
+    [i2s ? (i2s / 1000).toFixed(1) + " kHz" : "—", "DAC rate"],
+    [(tel[T.BITS] & 255) + " bit", (tel[T.BITS] >> 8 & 1) ? "DoP" : "effective bits"],
+    [cdb(tel[T.SPL]), "dB(A) SPL est."],
+    ["−" + ((tel[T.HOSTVOL] & 255) / 2).toFixed(1), "phone volume dB"],
+    [["off", "bs2b", "head", "speakers"][prof().xfeed], "crossfeed"],
+    [prof().eq === 5 ? "custom" : PRESETS[prof().eq] ? PRESETS[prof().eq].name : "?", "EQ"],
+  ];
+  $("kpis").replaceChildren(...k.map(([b, s]) => el("div", {class: "kpi"}, el("b", {}, b), el("span", {}, s))));
+  $("chips").replaceChildren(...ST.map((n, i) => stat(i) ? el("span", {class: "chip" + ([10, 11, 12, 22].includes(i) ? " hot" : "")}, n) : null).filter(Boolean));
+  controls.forEach(f => f());
+  $("raw").textContent = tel.map((v, i) => i + ": " + (v >>> 0).toString(16).padStart(8, "0")).join("  ") + "\ntile 0: " +
+    tel0.map((v, i) => i + ": " + (v >>> 0).toString(16).padStart(8, "0")).join("  ");
+  if (eqSelRender) eqSelRender();
+  measPoll();
+  peOnRender();
+}
+
+/* ------------------------------------------------------------------ plots */
+function setupCanvas(c) {
+  const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  c.width = Math.max(1, Math.round(r.width * d)); c.height = Math.max(1, Math.round(r.height * d));
+  const x = c.getContext("2d"); x.setTransform(d, 0, 0, d, 0, 0);
+  return {x, w: r.width, h: r.height};
+}
+function logPlot(c, o) {
+  const {x, w, h} = setupCanvas(c);
+  const L = 40, R = 10, Tp = 10, B = 24, pw = w - L - R, ph = h - Tp - B;
+  const fx = f => L + pw * Math.log(f / o.xmin) / Math.log(o.xmax / o.xmin);
+  const fy = v => o.invert ? Tp + ph * (v - o.ymin) / (o.ymax - o.ymin) : Tp + ph * (1 - (v - o.ymin) / (o.ymax - o.ymin));
+  x.clearRect(0, 0, w, h);
+  x.font = "11px " + css("--sans"); x.fillStyle = css("--ink2"); x.lineWidth = 1;
+  for (let dec = 10; dec <= 100000; dec *= 10) for (const m of [1, 2, 5]) {
+    const f = dec * m; if (f < o.xmin || f > o.xmax) continue;
+    x.strokeStyle = m === 1 ? css("--grid2") : css("--grid"); x.beginPath(); x.moveTo(fx(f), Tp); x.lineTo(fx(f), Tp + ph); x.stroke();
+    x.textAlign = "center"; x.fillText(f >= 1000 ? f / 1000 + "k" : String(f), fx(f), h - 7);
+  }
+  for (let v = Math.ceil(o.ymin / o.ystep) * o.ystep; v <= o.ymax + 1e-9; v += o.ystep) {
+    x.strokeStyle = Math.abs(v) < 1e-9 ? css("--grid2") : css("--grid"); x.beginPath(); x.moveTo(L, fy(v)); x.lineTo(L + pw, fy(v)); x.stroke();
+    x.textAlign = "right"; x.fillText((v > 0 && o.plus ? "+" : "") + v, L - 6, fy(v) + 4);
+  }
+  for (const s of o.series) {
+    x.strokeStyle = s.color; x.fillStyle = s.color; x.lineWidth = s.width || 2; x.setLineDash(s.dash || []);
+    x.beginPath(); let pen = false;
+    for (const [f, v] of s.data) {
+      if (v === null || v === undefined || !isFinite(v)) { pen = false; continue; }
+      const vy = Math.max(o.ymin, Math.min(o.ymax, v));
+      if (!pen) x.moveTo(fx(f), fy(vy)); else x.lineTo(fx(f), fy(vy)); pen = true;
+    }
+    x.stroke(); x.setLineDash([]);
+    if (s.marks) for (const [f, v] of s.data) {
+      if (v === null || !isFinite(v)) continue;
+      const px = fx(f), py = fy(Math.max(o.ymin, Math.min(o.ymax, v)));
+      x.lineWidth = 2; x.beginPath();
+      if (s.marks === "x") { x.moveTo(px - 4, py - 4); x.lineTo(px + 4, py + 4); x.moveTo(px + 4, py - 4); x.lineTo(px - 4, py + 4); }
+      else x.arc(px, py, 4, 0, 2 * Math.PI);
+      x.stroke();
+    }
+  }
+}
+const logf = (a, b, n) => Array.from({length: n}, (_, i) => a * Math.pow(b / a, i / (n - 1)));
+
+/* RBJ cookbook magnitude, as dsp_design.c dsp_band_db() */
+function bandDb(type, f0, gain, qv, fs, f) {
+  if (!type) return 0;
+  f0 = Math.min(Math.max(f0, 10), 0.45 * fs); qv = Math.min(Math.max(qv, 0.1), 12); gain = Math.min(Math.max(gain, -24), 12);
+  const w0 = 2 * Math.PI * f0 / fs, cw = Math.cos(w0), al = Math.sin(w0) / (2 * qv), A = Math.pow(10, gain / 40), sa = 2 * Math.sqrt(A) * al;
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 1) { b0 = 1 + al * A; b1 = -2 * cw; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cw; a2 = 1 - al / A; }
+  else if (type === 2) { b0 = A * ((A + 1) - (A - 1) * cw + sa); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sa); a0 = (A + 1) + (A - 1) * cw + sa; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sa; }
+  else if (type === 3) { b0 = A * ((A + 1) + (A - 1) * cw + sa); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sa); a0 = (A + 1) - (A - 1) * cw + sa; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sa; }
+  else if (type === 4) { b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = b0; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; }
+  else { b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = b0; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; }
+  const w = 2 * Math.PI * f / fs, c1 = Math.cos(w), s1 = -Math.sin(w), c2 = Math.cos(2 * w), s2 = -Math.sin(2 * w);
+  const nr = b0 + b1 * c1 + b2 * c2, ni = b1 * s1 + b2 * s2, dr = a0 + a1 * c1 + a2 * c2, di = a1 * s1 + a2 * s2;
+  return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+
+/* ------------------------------------------------------------------ EQ tab */
+let eqSelRender = null;
+const bands = Array.from({length: 10}, () => ({type: 0, f: 1000, g: 0, q: 1}));
+function bandsUi() {
+  const tb = $("bands"); tb.replaceChildren();
+  bands.forEach((b, i) => {
+    const t = el("select", {}); BTYPES.forEach((n, k) => t.append(el("option", {value: k}, n))); t.value = b.type;
+    const f = el("input", {type: "number", min: 10, max: 24000, step: 1, value: b.f});
+    const g = el("input", {type: "number", min: -24, max: 12, step: 0.1, value: b.g});
+    const qq = el("input", {type: "number", min: 0.1, max: 12, step: 0.01, value: b.q});
+    const upd = () => { b.type = +t.value; b.f = +f.value; b.g = +g.value; b.q = +qq.value; eqPlot(); };
+    [t, f, g, qq].forEach(e => e.addEventListener("input", upd));
+    tb.append(el("tr", {}, el("td", {}, String(i + 1)), el("td", {}, t), el("td", {}, f), el("td", {}, g), el("td", {}, qq)));
+  });
+  eqPlot();
+}
+function eqPlot() {
+  const fs = (tel && tel[T.FS]) || 48000, fr = logf(20, 20000, 220), pre = +$("preamp").value || 0;
+  const custom = fr.map(f => [f, pre + bands.reduce((a, b) => a + (b.type ? bandDb(b.type, b.f, b.g, b.q, fs, f) : 0), 0)]);
+  const p = tel ? prof() : null, series = [{data: custom, color: css("--accent")}];
+  if (p && p.eq < 5 && p.eq > 0) {
+    const ps = PRESETS[p.eq];
+    series.push({data: fr.map(f => [f, ps.pre + ps.b.reduce((a, b) => a + bandDb(b[0], b[1], b[2], b[3], fs, f), 0)]), color: css("--ink2"), dash: [5, 4]});
+  }
+  logPlot($("eqPlot"), {xmin: 20, xmax: 20000, ymin: -18, ymax: 12, ystep: 6, plus: true, series});
+}
+async function readEq() {
+  if (!dev) return;
+  try {
+    const dv = new DataView((await ctlIn(DC.EQ, 0, 4 * 42)).buffer), w = [];
+    for (let i = 0; i < dv.byteLength / 4; i++) w.push(dv.getUint32(4 * i, true));
+    const n = w[0], nb = (w.length - 2) >> 2;
+    $("preamp").value = (s32(w[1]) / 10).toFixed(1);
+    for (let i = 0; i < 10; i++) {
+      if (i < Math.min(n, nb)) { const o = 2 + 4 * i; bands[i] = {type: w[o], f: w[o + 1], g: s32(w[o + 2]) / 10, q: w[o + 3] / 1000}; }
+      else bands[i] = {type: 0, f: 1000, g: 0, q: 1};
+    }
+    bandsUi();
+  } catch (e) { banner("Reading the custom EQ: " + e.message, "bad"); }
+}
+async function sendEq() {
+  const used = bands.filter(b => b.type);
+  let i = 0;
+  for (const b of used) {
+    const d = new DataView(new ArrayBuffer(8));
+    d.setUint8(0, i++); d.setUint8(1, b.type); d.setUint16(2, Math.round(b.f), true); d.setInt16(4, Math.round(b.g * 10), true); d.setUint16(6, Math.round(b.q * 1000), true);
+    await ctlOut(DC.BAND, 0, 0, d.buffer);
+  }
+  await setp("custom_preamp", Math.round(Math.min(0, +$("preamp").value || 0) * 10));
+  await setp("custom_count", used.length);
+  await setp("eq", 5);
+  banner("Custom EQ sent: " + used.length + " bands.", "");
+  setTimeout(() => banner(""), 3000);
+  readEq();
+}
+function parseAutoEq(txt) {
+  let pre = 0; const out = [];
+  const map = {PK: 1, PEQ: 1, LSC: 2, LS: 2, HSC: 3, HS: 3, LP: 4, LPQ: 4, HP: 5, HPQ: 5};
+  for (const line of txt.split(/\r?\n/)) {
+    let m = line.match(/Preamp:\s*(-?[\d.]+)\s*dB/i); if (m) { pre = +m[1]; continue; }
+    m = line.match(/Filter\s*\d+:\s*ON\s+(\w+)\s+Fc\s+([\d.]+)\s*Hz(?:\s+Gain\s+(-?[\d.]+)\s*dB)?(?:\s+Q\s+([\d.]+))?/i);
+    if (m && map[m[1].toUpperCase()]) out.push({type: map[m[1].toUpperCase()], f: +m[2], g: +(m[3] || 0), q: +(m[4] || 0.707)});
+  }
+  out.sort((a, b) => Math.abs(b.g) - Math.abs(a.g));
+  return {pre, list: out.slice(0, 10)};
+}
+function setupEq() {
+  const s = $("eqSel");
+  ["Flat", "Warm", "Bass", "Vocal", "Smooth", "Custom"].forEach((n, i) => s.append(el("button", {"data-v": i, onclick: () => setp("eq", i)}, n)));
+  eqSelRender = () => { const p = prof(); for (const b of s.children) b.classList.toggle("on", p && +b.dataset.v === p.eq); };
+  $("preamp").addEventListener("input", eqPlot);
+  $("eqRead").addEventListener("click", readEq);
+  $("eqClear").addEventListener("click", () => { bands.forEach((b, i) => bands[i] = {type: 0, f: 1000, g: 0, q: 1}); $("preamp").value = 0; bandsUi(); });
+  $("eqSend").addEventListener("click", () => sendEq().catch(e => banner(e.message, "bad")));
+  $("autoeqFile").addEventListener("change", async e => { const f = e.target.files[0]; if (f) $("autoeq").value = await f.text(); });
+  $("autoeqLoad").addEventListener("click", () => {
+    const r = parseAutoEq($("autoeq").value);
+    if (!r.list.length) { banner("No filters found in that text.", "warn"); return; }
+    r.list.forEach((b, i) => bands[i] = b); for (let i = r.list.length; i < 10; i++) bands[i] = {type: 0, f: 1000, g: 0, q: 1};
+    $("preamp").value = Math.min(0, r.pre).toFixed(1); bandsUi();
+  });
+  bandsUi();
+}
+
+/* ------------------------------------------------------------------ hearing test */
+let ht = null;
+const thr = store("thresholds") || {L: Array(8).fill(null), R: Array(8).fill(null), atten: null};
+const ORDER = [2, 3, 4, 5, 6, 7, 1, 0];      /* 1k, 2k, 3k, 4k, 6k, 8k, 500, 250 */
+function htSetup() {
+  const s = $("htEars"); let which = "LR";
+  [["LR", "both ears"], ["L", "left"], ["R", "right"]].forEach(([v, t]) => s.append(el("button", {"data-v": v, class: v === "LR" ? "on" : "", onclick: () => { which = v; for (const b of s.children) b.classList.toggle("on", b.dataset.v === v); }}, t)));
+  $("htStart").addEventListener("click", () => htStart(which));
+  $("htStop").addEventListener("click", htStop);
+  $("htYes").addEventListener("click", () => htAnswer(true));
+  $("htNo").addEventListener("click", () => htAnswer(false));
+  $("htAgain").addEventListener("click", () => htPresent(true));
+  $("peStrength").addEventListener("input", () => { $("peStrengthV").textContent = $("peStrength").value + " %"; pePlot(); });
+  $("peBal").addEventListener("input", () => { $("peBalV").textContent = (($("peBal").value) / 2).toFixed(1) + " dB"; pePlot(); });
+  $("peSend").addEventListener("click", () => peSend().catch(e => banner(e.message, "bad")));
+  $("peOn").addEventListener("change", e => setp("pers", e.target.checked ? 1 : 0));
+  agPlot(); pePlot();
+}
+/* the loudest the test may go: about 85 dB SPL by the DAC's own estimate, never above -10 dBFS */
+function htMaxLevel() {
+  const p = prof(), thrDb = s32(tel[T.LIM_THR]) / 100;
+  const fsSpl = p.lim_db - thrDb;                   /* SPL of a full-scale sine at this volume */
+  return Math.min(-10, Math.floor(85 - fsSpl));
+}
+async function htStart(which) {
+  if (!tel) { banner("Connect the DAC first.", "warn"); return; }
+  if (!stat(0)) { banner("Plug the headphones in first.", "warn"); return; }
+  const ears = which === "LR" ? ["L", "R"] : [which];
+  ht = {ears, ei: 0, fi: 0, level: -50, max: htMaxLevel(), hist: [], asc: [], atten: tel[T.DACVOL] & 255, hv: tel[T.HOSTVOL]};
+  thr.atten = ht.atten;
+  for (const e of ears) thr[e] = Array(8).fill(null);
+  await setp("gen_mode", 0); await setp("gen_level", -120);
+  await setp("gen_freq", PERS_HZ[ORDER[0]]); await setp("gen_ch", ears[0] === "L" ? 1 : 2); await setp("gen_mode", 7);
+  $("htStart").disabled = true; $("htStop").disabled = false; $("htAnswer").style.display = "flex";
+  htPresent(false);
+}
+async function htStop() {
+  ht = null;
+  await setp("gen_mode", 0);
+  $("htStart").disabled = false; $("htStop").disabled = true; $("htAnswer").style.display = "none";
+  $("htState").textContent = "";
+  store("thresholds", thr); agPlot(); pePlot();
+}
+async function htPresent(again) {
+  if (!ht) return;
+  if (tel[T.HOSTVOL] !== ht.hv) banner("The volume changed during the test: the results won't match. Put it back, or start again.", "warn");
+  const fi = ORDER[ht.fi], ear = ht.ears[ht.ei];
+  $("htYes").disabled = $("htNo").disabled = $("htAgain").disabled = true;
+  $("htState").textContent = (ear === "L" ? "left" : "right") + " ear, " + PERS_HZ[fi] + " Hz" + (again ? " (again)" : "");
+  await setp("gen_level", Math.round(ht.level));
+  await new Promise(r => setTimeout(r, 300 + Math.random() * 700));
+  if (!ht) return;
+  await setp("gen_trigger", 1);
+  await new Promise(r => setTimeout(r, 1300));
+  if (!ht) return;
+  $("htYes").disabled = $("htNo").disabled = $("htAgain").disabled = false;
+}
+/* down 10 after a yes, up 5 after a no; the threshold is the lowest level heard twice on the way up */
+async function htAnswer(heard) {
+  if (!ht) return;
+  const prevNo = ht.hist.length && !ht.hist[ht.hist.length - 1].heard;
+  ht.hist.push({level: ht.level, heard});
+  let done = false;
+  if (heard && prevNo) {
+    ht.asc.push(ht.level);
+    const n = ht.asc.filter(v => v === ht.level).length;
+    if (n >= 2) done = true;
+  }
+  if (heard) ht.level -= 10; else ht.level += 5;
+  if (!heard && ht.level > ht.max) {
+    ht.level = ht.max;
+    if (ht.hist.slice(-2).every(h => !h.heard && h.level >= ht.max)) { done = true; ht.asc.push(null); }
+  }
+  if (ht.level < -120) ht.level = -120;
+  if (ht.hist.length >= 16 && !done) { done = true; ht.asc.push(ht.asc.length ? Math.min(...ht.asc.filter(v => v !== null)) : null); }
+  if (done) {
+    const ear = ht.ears[ht.ei], fi = ORDER[ht.fi], v = ht.asc[ht.asc.length - 1];
+    thr[ear][fi] = (v === null) ? null : v - ht.atten / 2;        /* re the DAC at 0 dB */
+    store("thresholds", thr); agPlot(); pePlot();
+    ht.hist = []; ht.asc = [];
+    if (++ht.fi >= ORDER.length) { ht.fi = 0; if (++ht.ei >= ht.ears.length) { await htStop(); $("htState").textContent = "done"; return; } }
+    ht.level = -50;
+    await setp("gen_freq", PERS_HZ[ORDER[ht.fi]]);
+    await setp("gen_ch", ht.ears[ht.ei] === "L" ? 1 : 2);
+  }
+  htPresent(false);
+}
+/* thresholds as "dB worse than your best point, after the normal shape", per ear */
+function losses() {
+  const raw = {L: thr.L.map((t, i) => t === null ? null : t - REF_SHAPE[i]), R: thr.R.map((t, i) => t === null ? null : t - REF_SHAPE[i])};
+  const all = [...raw.L, ...raw.R].filter(v => v !== null);
+  if (!all.length) return null;
+  const best = Math.min(...all);
+  return {L: raw.L.map(v => v === null ? null : v - best), R: raw.R.map(v => v === null ? null : v - best)};
+}
+function agPlot() {
+  const l = losses();
+  const ser = l ? [
+    {data: PERS_HZ.map((f, i) => [f, l.L[i]]), color: css("--left"), marks: "x"},
+    {data: PERS_HZ.map((f, i) => [f, l.R[i]]), color: css("--right"), marks: "o"},
+  ] : [];
+  logPlot($("agPlot"), {xmin: 200, xmax: 10000, ymin: -5, ymax: 50, ystep: 10, invert: true, series: ser});
+  $("agNote").textContent = l ? "0 = your best point (after the normal shape of hearing); a point 20 lower needed beeps 20 dB louder." :
+    "No test yet." + (thr.atten !== null ? "" : "");
+}
+function peGains() {
+  const l = losses(); if (!l) return null;
+  const k = (+$("peStrength").value) / 100;
+  const f = v => v === null ? 0 : Math.max(0, Math.min(12, Math.round(2 * k * v) / 2));
+  return {L: l.L.map(f), R: l.R.map(f)};
+}
+function pePlot() {
+  const g = peGains(), fs = 48000, fr = logf(100, 16000, 160);
+  const curve = gs => fr.map(f => [f, gs.reduce((a, gi, i) => a + bandDb(1, PERS_HZ[i], gi, [1, 1, 1, 1.2, 1.8, 1.8, 1.8, 1.4][i], fs, f), 0)]);
+  const bal = (+$("peBal").value) / 2;
+  const ser = g ? [{data: curve(g.L).map(([f, v]) => [f, v - Math.max(0, bal)]), color: css("--left")},
+    {data: curve(g.R).map(([f, v]) => [f, v - Math.max(0, -bal)]), color: css("--right")}] : [];
+  logPlot($("pePlot"), {xmin: 100, xmax: 16000, ymin: -6, ymax: 15, ystep: 3, plus: true, series: ser});
+  $("peSend").disabled = !g || !dev;
+}
+async function peSend() {
+  const g = peGains(); if (!g) return;
+  const d = new Int8Array(18);
+  d[0] = 1; d[1] = +$("peBal").value;
+  g.L.forEach((v, i) => d[2 + i] = Math.round(v * 2)); g.R.forEach((v, i) => d[10 + i] = Math.round(v * 2));
+  await ctlOut(DC.PERS, 0, 0, d.buffer);
+  banner("Personal EQ sent and switched on.", ""); setTimeout(() => banner(""), 3000);
+}
+function peOnRender() { if (tel0 && document.activeElement !== $("peOn")) $("peOn").checked = !!(tel0[T0.PERS] & 1); }
+
+/* ------------------------------------------------------------------ measurement */
+let measSeen = -1, measRes = null;
+function measSetup() {
+  $("msStart").addEventListener("click", () => ctlOut(DC.ACTION, 4, $("msForce").checked ? 1 : 0).catch(e => banner(e.message, "bad")));
+  $("msAbort").addEventListener("click", () => ctlOut(DC.ACTION, 5, 0));
+  $("msCorr").addEventListener("change", measPlot);
+  measPlot();
+}
+async function measPoll() {
+  if (!tel) return;
+  const m = tel[T.MEAS], st = m & 255, pr = m >> 8 & 255;
+  $("msState").textContent = MEAS_STATES[Math.min(st, 7)] + (st > 0 && st < 6 ? " — " + pr + " %" : "");
+  if (m !== measSeen) {
+    measSeen = m;
+    if (st === 6 || st === 7) {
+      try {
+        measRes = await block(1, 72);
+        if ((measRes[0] & 255) !== st) measSeen = -1;         /* tile 0 had not published it yet: next poll */
+        measShow();
+      } catch (e) { measSeen = -1; }
+    }
+  }
+}
+function measShow() {
+  const w = measRes; if (!w || w.length < 72) return;
+  const st = w[0] & 255, err = w[0] >> 8 & 255;
+  if (st === 7) { $("msState").textContent = "failed: " + MEAS_ERRORS[Math.min(err, 6)]; return; }
+  $("msLvl").textContent = (s16(w[3]) / 100).toFixed(1) + " / " + (s16(w[3] >>> 16) / 100).toFixed(1) + " dBFS";
+  $("msThd").textContent = (s16(w[4]) / 100).toFixed(1) + " / " + (s16(w[4] >>> 16) / 100).toFixed(1) + " dB";
+  $("msNoise").textContent = (s16(w[5]) / 100).toFixed(1) + " dBFS";
+  $("msBal").textContent = (s16(w[6]) / 100).toFixed(2) + " dB";
+  $("msGain").textContent = (w[2] & 255) + " dB, generator " + s8(w[2] >> 8) + " dBFS, " + w[1] + " Hz";
+  measPlot();
+}
+function measPlot() {
+  const w = measRes, corr = $("msCorr").checked;
+  const get = (base, i) => { const v = s16(w[base + (i >> 1)] >>> (16 * (i & 1))); return v === -32768 ? null : v / 100; };
+  const fc = 14.3, c = f => corr ? 10 * Math.log10(1 + (fc / f) * (fc / f)) - 10 * Math.log10(1 + (fc / 1000) * (fc / 1000)) : 0;
+  const ser = (base, color, fix) => ({data: MEAS_HZ.map((f, i) => [f, w ? (get(base, i) === null ? null : get(base, i) + (fix ? c(f) : 0)) : null]), color, marks: "o"});
+  logPlot($("frPlot"), {xmin: 20, xmax: 20000, ymin: -3, ymax: 1, ystep: 0.5, plus: true,
+    series: w && (w[0] & 255) === 6 ? [ser(8, css("--left"), true), ser(24, css("--right"), true)] : []});
+  logPlot($("thdPlot"), {xmin: 20, xmax: 20000, ymin: -110, ymax: -40, ystep: 10,
+    series: w && (w[0] & 255) === 6 ? [ser(40, css("--left"), false), ser(56, css("--right"), false)] : []});
+}
+
+/* ------------------------------------------------------------------ tabs, start */
+const TABS = [["overview", "Overview"], ["sound", "Sound"], ["eq", "EQ"], ["hearing", "Hearing test"], ["measure", "Measure"],
+  ["display", "Display"], ["mic", "Mic"], ["device", "Device"]];
+function tabs() {
+  const n = $("tabs"), last = store("tab") || "overview";
+  TABS.forEach(([id, t]) => n.append(el("button", {"data-t": id, onclick: () => show(id)}, t)));
+  show(TABS.some(t => t[0] === last) ? last : "overview");
+}
+function show(id) {
+  document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("on", s.id === "t-" + id));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === id));
+  store("tab", id);
+  requestAnimationFrame(() => { eqPlot(); agPlot(); pePlot(); measPlot(); });
+}
+$("connect").addEventListener("click", connect);
+window.addEventListener("resize", () => { eqPlot(); agPlot(); pePlot(); measPlot(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { eqPlot(); agPlot(); pePlot(); measPlot(); });
+tabs(); buildControls(); setupEq(); htSetup(); measSetup();
+if (!navigator.usb) banner("This browser has no WebUSB. Use Chrome or Edge on a computer or on Android, with the page opened over https:// or from localhost.", "warn");
+</script>
+</body>
+</html>

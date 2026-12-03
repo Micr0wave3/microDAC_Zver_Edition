@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "magsafe_hifi_dac")(type "KiCad")(uri "${KIPRJMOD}/magsafe_hifi_dac.pretty")(options "")(descr "Project footprints"))
+)

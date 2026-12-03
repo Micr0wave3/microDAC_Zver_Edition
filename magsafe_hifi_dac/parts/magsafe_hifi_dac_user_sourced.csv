@@ -1,0 +1,4 @@
+Quantity,Manufacturer Part Number,Manufacturer,Designator,Description,DigiKey Part Number (reference),DigiKey unit price (25 Nov 2026),DigiKey stock (25 Nov 2026),Why not LCSC
+1,XU316-1024-QF60A-C24,XMOS,U9,"xcore.ai USB audio processor, QFN-60 7x7 (QF60A: 1.8 V I/O)",880-XU316-1024-QF60A-C24-ND,EUR 8.29,436,"LCSC only has the QF60B (3.3 V I/O on three sides), which doesn't fit this board"
+2,124019772112A,Amphenol ICC,"J1,J4","USB-C receptacle, USB 2.0, IPX8 sealed",664-124019772112ACT-ND,CHF 1.57,"19,403",not sold by LCSC
+5,KSC741J LFS,C&K,"SW1,SW2,SW3,SW4,SW5","Sealed tact switch IP67, 6.2x6.2 mm, 390 gf",CKN10309CT-ND,CHF 0.51,"27,099",not sold by LCSC
