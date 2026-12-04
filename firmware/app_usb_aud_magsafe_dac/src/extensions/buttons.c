@@ -1,4 +1,4 @@
-// MagSafe hi-fi DAC, firmware 2.5: the five media keys (see buttons.h).
+// MagSafe hi-fi DAC, firmware 3.4: the five media keys (see buttons.h).
 //
 //   tap PLAY                     Play/Pause (sent on release)
 //   VOL+ / VOL- / NEXT / PREV    as labelled, sent on press, held while held
@@ -11,6 +11,8 @@
 //                                PREV wait 100 ms before going to the phone, so pressing the pair
 //                                never skips a track first.
 //   hold NEXT + PREV 0.5-5 s     next display mode (firmware 3.2), when let go
+//   hold VOL+ + VOL- 2 s         the game menu, or leave it (firmware 3.4, games.h). VOL+ and VOL-
+//                                wait 100 ms too, so the pair never changes the volume first.
 // Pocket-squeeze guard: two non-PLAY keys at once, or PLAY plus a key within 250 ms of each
 // other, locks the buttons out until every key is released.
 #include "board.h"
@@ -21,6 +23,8 @@
 #define P_PLAY              (1u << HID_BIT_PLAY)
 #define GUARD_POLLS         (250 / BTN_POLL_MS)
 #define P_PAIR              ((1u << HID_BIT_NEXT) | (1u << HID_BIT_PREV))
+#define P_VPAIR             ((1u << HID_BIT_VOLUP) | (1u << HID_BIT_VOLDN))
+#define P_WAIT              (P_PAIR | P_VPAIR)              /* keys held back for their partner */
 #define PAIR_WINDOW_POLLS   (BTN_PAIR_WINDOW_MS / BTN_POLL_MS)
 
 static unsigned s_last_raw, s_same, s_debounced, s_prev;
@@ -29,6 +33,8 @@ static unsigned s_play_polls, s_suppress;
 static unsigned s_pend, s_pend_polls, s_pair_polls;    /* NEXT / PREV held back; the pair hold */
 static unsigned s_pair_max;                             /* longest pair hold since all keys were up */
 static int      s_pair_done;
+static unsigned s_vpair_polls;
+static int      s_vpair_done;
 
 static unsigned count_bits(unsigned v)
 {
@@ -45,6 +51,8 @@ void btn_init(void)
     s_pend = s_pend_polls = s_pair_polls = 0;
     s_pair_max = 0;
     s_pair_done = 0;
+    s_vpair_polls = 0;
+    s_vpair_done = 0;
 }
 
 static unsigned stage_of(unsigned polls)
@@ -96,6 +104,19 @@ void btn_step(unsigned raw, unsigned out[BTN_OUT_N])
             s_pair_max = s_pair_polls;
         s_pair_polls = 0;
     }
+    /* VOL+ + VOL- and nothing else: after 2 s, the game menu */
+    if (down == P_VPAIR)
+    {
+        s_pend = 0;
+        if (++s_vpair_polls * BTN_POLL_MS >= BTN_GAME_MS && !s_vpair_done)
+        {
+            cmd = CMD_GAME;
+            cue = 6;
+            s_vpair_done = 1;
+        }
+    }
+    else
+        s_vpair_polls = 0;
     if (count_bits(nonplay) > 1)
         s_locked = 1;                                       /* two keys squeezed */
     if ((went & P_PLAY) && nonplay)
@@ -112,8 +133,9 @@ void btn_step(unsigned raw, unsigned out[BTN_OUT_N])
         s_play_polls = 0;
         s_pend = 0;
         s_pair_done = 0;
+        s_vpair_done = 0;
         rel = 0;
-        if (cue != 5)
+        if (cue != 5 && cue != 6)
             cue = 0;
     }
     if (!s_locked)
@@ -153,12 +175,13 @@ void btn_step(unsigned raw, unsigned out[BTN_OUT_N])
                 s_play_polls = 0;
             }
             s_suppress &= down;
-            /* NEXT / PREV: held back for PAIR_WINDOW_POLLS in case the other one follows */
-            if (went & P_PAIR & ~s_suppress)
+            /* NEXT / PREV and VOL+ / VOL-: held back for PAIR_WINDOW_POLLS in case the other one
+             * follows */
+            if (went & P_WAIT & ~s_suppress)
             {
                 if (!s_pend)
                     s_pend_polls = 0;
-                s_pend |= went & P_PAIR & ~s_suppress;
+                s_pend |= went & P_WAIT & ~s_suppress;
             }
             if (s_pend)
             {
@@ -172,7 +195,7 @@ void btn_step(unsigned raw, unsigned out[BTN_OUT_N])
                 }
             }
             held = nonplay & ~s_suppress & ~s_pend;
-            wentout |= went & nonplay & ~s_suppress & ~P_PAIR;
+            wentout |= went & nonplay & ~s_suppress & ~P_WAIT;
         }
     }
     s_prev = down;
@@ -180,4 +203,5 @@ void btn_step(unsigned raw, unsigned out[BTN_OUT_N])
     out[BTN_OUT_WENT] = wentout;
     out[BTN_OUT_CMD] = cmd;
     out[BTN_OUT_CUE] = cue;
+    out[BTN_OUT_DOWN] = down;
 }

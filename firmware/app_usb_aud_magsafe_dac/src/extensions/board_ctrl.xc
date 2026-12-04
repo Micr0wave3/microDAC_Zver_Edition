@@ -1,4 +1,4 @@
-// MagSafe hi-fi DAC, firmware 3.2 (rev 3.2 board): board controller on tile 0.
+// MagSafe hi-fi DAC, firmware 3.4 (rev 3.2 board): board controller on tile 0.
 //
 // One task, polled every 5 ms, client of the DAC controller on tile 1 (board_if.h):
 //   - the five media buttons (port 8D), sent to the phone as USB HID consumer keys, with PLAY
@@ -18,6 +18,11 @@
 //   - firmware 3.2: the options word (upsampling, mic clean-up, display mode and overlays) and
 //     the personal EQ in flash; the display's modes and overlays (volume, EQ curve, charging,
 //     clipping); the self-measurement's results for the console
+//   - firmware 3.4: the impulse responses in flash (ir_store.c), uploaded through the console and
+//     streamed to tile 1's convolution engine; the newer settings in the store's second ring
+//     (character, awareness, sidetone, game sounds, the IR in use, best scores); when the mic goes
+//     through the noise suppressor (ns.c, its own thread here); the games (games.c): VOL+ and
+//     VOL- held 2 s, the display shows them and the keys play them
 //
 // Buttons (10k pull-ups, switches to GND; rev 3.0 order, the keys moved to the top-left cross):
 //   8D bit 3  X0D39  pin 47  play/pause  8D bit 6  X0D42  pin 48  next
@@ -44,8 +49,12 @@
 #include "profile.h"
 #include "settings_store.h"
 #include "devcon.h"
+#include "midi_sysex.h"
 #include "tps25751_patch.h"
 #include "display.h"
+#include "ir_store.h"
+#include "ns.h"
+#include "games.h"
 
 on tile[0]: in port p_buttons = XS1_PORT_8D;
 
@@ -70,6 +79,7 @@ static unsigned s_hs_ui = 0;
 #define OPT_MIC_AGC         (1u << 3)
 #define OPT_MIC_TARGET_SHIFT (4)        /* 0 = -20 dBFS, n = -(9 + n) dBFS */
 #define OPT_MIC_TARGET_MASK (0x1Fu << OPT_MIC_TARGET_SHIFT)
+#define OPT_DSD_PCM         (1u << 9)   /* firmware 3.5 */
 #define OPT_DISP_SHIFT      (16)
 static unsigned s_opts = 0;
 
@@ -100,6 +110,7 @@ static int opt_set(unsigned key, int v)
         case P_MIC_HPF:     bit = OPT_MIC_HPF;  def = MIC_HPF_DEFAULT; break;
         case P_MIC_GATE:    bit = OPT_MIC_GATE; def = MIC_GATE_DEFAULT; break;
         case P_MIC_AGC:     bit = OPT_MIC_AGC;  def = MIC_AGC_DEFAULT; break;
+        case P_DSD_PCM:     bit = OPT_DSD_PCM;  def = DSD_PCM_DEFAULT; break;
         case P_MIC_TARGET:
         {
             int t = (v > -10) ? -10 : (v < -30) ? -30 : v;
@@ -399,6 +410,10 @@ static void feedback(flashq_t &fq, unsigned code, unsigned n)
             else if (n == 0) fq_add(fq, LED_G, 3, 150, 150);    /* done */
             else fq_add(fq, LED_R, 3, 150, 150);                /* failed */
             break;
+        case FB_GAME:
+            if (n) fq_add(fq, LED_G, 3, 60, 60);          /* game menu */
+            else fq_add(fq, LED_W, 1, 150, 100);
+            break;
         case FB_DISPLAY:
             if (n == 2) fq_add(fq, LED_R, 3, 80, 120);    /* no display driver on this board */
             else if (n == 0) fq_add(fq, LED_R, 1, 200, 200);
@@ -511,6 +526,55 @@ static void publish_eq(void)
     devcon_publish_eq(store_custom_count(), store_custom_preamp(), bands);
 }
 
+/* ---------------------------------------------------------------- firmware 3.4 */
+/* the IR in use to tile 1 (or nothing): conv_load() says how many taps it wants at its rate */
+static void ir_stream(client interface dac_if i_dac)
+{
+    unsigned h[5], w[64];
+    int slot = ir_selected();
+    if (slot < 0 || !ir_header((unsigned) slot, h))
+    {
+        i_dac.conv_off();
+        return;
+    }
+    {
+        unsigned send = i_dac.conv_load(h[0], h[1], h[2], h[3], (int) h[4]);
+        unsigned total = send * h[1];
+        for (unsigned first = 0; first < total; first += 128)
+        {
+            unsigned want = (total - first + 1) / 2, n;
+            if (want > 64)
+                want = 64;
+            n = ir_read((unsigned) slot, first, w, want);
+            if (n == 0)
+                break;                          /* a firmware update has the flash: it stays dry */
+            i_dac.conv_data(w, n);
+        }
+        i_dac.conv_done();
+    }
+}
+
+static void publish_ir(void)
+{
+    unsigned b[IR_BLOCK_WORDS];
+    unsigned n = ir_block(b);
+    devcon_publish_block(BLK_IR, b, n);
+}
+
+/* the 3.4 settings tile 1 keeps (the rest stay here) */
+static void send_ext(client interface dac_if i_dac)
+{
+    i_dac.set_param(P_CHAR, store_ext(SX_CHAR));
+    i_dac.set_param(P_CHAR_DRIVE, store_ext(SX_CHAR_DRIVE));
+    i_dac.set_param(P_CHAR_NOISE, store_ext(SX_CHAR_NOISE));
+    i_dac.set_param(P_CHAR_WOW, store_ext(SX_CHAR_WOW));
+    i_dac.set_param(P_AWARE, store_ext(SX_AWARE));
+    i_dac.set_param(P_DUCK_DB, store_ext(SX_DUCK_DB));
+    i_dac.set_param(P_TALK_DB, store_ext(SX_TALK_DB));
+    i_dac.set_param(P_SIDETONE, store_ext(SX_SIDETONE));
+    i_dac.set_param(P_SFX_DB, store_ext(SX_SFX_DB));
+}
+
 /* ---------------------------------------------------------------- the task */
 void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if i_dac)
 {
@@ -534,6 +598,10 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
     unsigned disp_div = 0, disp_frames = 0, disp_errors = 0, disp_seq = 0;
     /* self-measurement results */
     unsigned meas_word = 0xFFFFFFFFu;
+    /* firmware 3.4: the stream rate (from EV_STATUS), the suppressor's route, the games */
+    unsigned fs_now = 0, ns_state = 0, ns_gave_up = 0, in_call = 0, ns_div = 0;
+    unsigned keys_prev = 0, game_disp = 0, beat_seq = 0;
+    int game_was = 0;
 
     fq.head = fq.n = fq.phase = fq.left = 0;
     led_init(i2c, 0);
@@ -542,6 +610,7 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
         unsigned seed;
         t :> seed;
         disp_seed(seed);
+        game_init(seed | 1);
     }
 
     /* Settings from flash, then to the DAC controller: custom EQ, dose, the last profile */
@@ -569,7 +638,15 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
     i_dac.set_param(P_MIC_GATE, opt_flag(OPT_MIC_GATE, MIC_GATE_DEFAULT));
     i_dac.set_param(P_MIC_AGC, opt_flag(OPT_MIC_AGC, MIC_AGC_DEFAULT));
     i_dac.set_param(P_MIC_TARGET, opt_target());
+    i_dac.set_param(P_DSD_PCM, opt_flag(OPT_DSD_PCM, DSD_PCM_DEFAULT));
     send_pers(i_dac);
+    send_ext(i_dac);
+    ir_set_selected(store_ext(SX_CONV));
+    ir_init();
+    publish_ir();
+    ir_stream(i_dac);                           /* built once tile 1 has a stream rate */
+    for (unsigned g = 1; g <= GAME_COUNT; g++)
+        game_set_best(g, (unsigned) store_ext(SX_BEST0 + g - 1));
     if (disp_on())
     {
         disp_ok = (is31_start(i2c) == 0);
@@ -601,6 +678,10 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                 {
                     case EV_STATUS:
                         status = d[0];
+                        fs_now = d[1];
+                        break;
+                    case EV_CONV_RELOAD:
+                        ir_stream(i_dac);       /* a new rate: tile 1 builds it again */
                         break;
                     case EV_PAUSE:
                         hid_buttons_publish(0, P_PLAY);     /* one Play/Pause tap */
@@ -655,9 +736,71 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                 /* ---- buttons */
                 p_buttons :> pins;
                 btn_step(pins_to_hid(~pins & 0xF8), bo);
-                hid_buttons_publish(bo[BTN_OUT_HELD] | rem_held, bo[BTN_OUT_WENT] | rem_went);
+                if (game_active())
+                {
+                    /* the board's keys play the game; the headset remote still talks to the phone */
+                    unsigned k = game_keys(bo[BTN_OUT_DOWN]);
+                    hid_buttons_publish(rem_held, rem_went);
+                    if (bo[BTN_OUT_CMD] != CMD_GAME)
+                        bo[BTN_OUT_CMD] = 0;
+                    bo[BTN_OUT_CUE] = 0;
+                    {
+                        unsigned bt = 0, ago = 0xFFFF;
+                        int fresh = 0;
+                        if (disp_on())
+                        {
+                            int din[DISP_IN_WORDS];
+                            unsigned sq = i_dac.get_bands(din, DISP_IN_WORDS);
+                            bt = (unsigned) din[DI_BEAT];
+                            ago = (unsigned) din[DI_BEAT_AGO];
+                            fresh = (sq != beat_seq);
+                            beat_seq = sq;
+                        }
+                        game_tick(BTN_POLL_MS, k & ~keys_prev, k, bt, ago, fresh);
+                    }
+                    keys_prev = k;
+                    {
+                        int fx = game_take_sfx();
+                        while (fx != 0)
+                        {
+                            i_dac.set_param(P_SFX, fx);
+                            fx = game_take_sfx();
+                        }
+                    }
+                    {
+                        unsigned b[2];
+                        if (game_take_best(b) && b[0] >= 1 && b[0] <= GAME_COUNT)
+                            store_set_ext(SX_BEST0 + b[0] - 1, (int) b[1]);
+                    }
+                }
+                else
+                    hid_buttons_publish(bo[BTN_OUT_HELD] | rem_held, bo[BTN_OUT_WENT] | rem_went);
                 if (bo[BTN_OUT_WENT] | rem_went) hid_presses++;
                 rem_went = 0;
+                if (bo[BTN_OUT_CMD] == CMD_GAME)
+                    game_toggle();
+                if (game_active() != game_was)
+                {
+                    /* into a game: the display on (just for it, if it was off), the amplifier awake,
+                     * the beat tracker running; out of it: as it was */
+                    game_was = game_active();
+                    if (game_was && !disp_on())
+                    {
+                        disp_ok = (is31_start(i2c) == 0);
+                        disp_set(disp_ok);
+                        game_disp = disp_ok;
+                    }
+                    else if (!game_was && game_disp)
+                    {
+                        is31_stop(i2c);
+                        disp_set(0);
+                        game_disp = 0;
+                    }
+                    i_dac.set_param(P_DISPLAY, disp_on());
+                    i_dac.set_param(P_GAME_ON, game_was);
+                    keys_prev = game_keys(bo[BTN_OUT_DOWN]);
+                    feedback(fq, FB_GAME, (unsigned) game_was);
+                }
                 if (bo[BTN_OUT_CMD] == CMD_DISP_TOGGLE)
                 {
                     int want = !disp_on();
@@ -675,7 +818,7 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                     disp_next_mode();
                     store_set_opts(opts_word());
                 }
-                else if (bo[BTN_OUT_CMD])
+                else if (bo[BTN_OUT_CMD] && bo[BTN_OUT_CMD] != CMD_GAME)
                     i_dac.cmd(bo[BTN_OUT_CMD]);
                 switch (bo[BTN_OUT_CUE])
                 {
@@ -683,7 +826,7 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                     case 2: fq_add(fq, LED_Y, 1, 80, 20); break;
                     case 3: fq_add(fq, LED_M, 1, 80, 20); break;
                     case 4: fq_add(fq, LED_W, 1, 80, 20); break;
-                    default: break;                     /* 5: the display answers itself */
+                    default: break;                     /* 5, 6: the display answers itself */
                 }
 
                 /* ---- the phone's volume (applied by the DAC, see xua_conf.h) */
@@ -738,6 +881,30 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                             }
                             else if (opt_set(cq[1], (int) cq[2]))
                                 store_set_opts(opts_word());
+                            else if (cq[1] == P_CONV)
+                            {
+                                int v = (int) cq[2];
+                                unsigned char none[64] = {0};
+                                unsigned ch = ir_cmd(DIR_SELECT, (v < 0) ? 0xFFFFu : (unsigned) v, none, 0);
+                                if (ch & IR_CH_SELECT)
+                                {
+                                    store_set_ext(SX_CONV, ir_selected());
+                                    ir_stream(i_dac);
+                                }
+                                break;
+                            }
+                            else if (cq[1] == P_NS)
+                            {
+                                store_set_ext(SX_NS, cq[2] ? 1 : 0);
+                                break;                  /* the route below follows it */
+                            }
+                            else if (cq[1] == P_GAME)
+                            {
+                                game_open(cq[2]);
+                                break;
+                            }
+                            else if (store_ext_key(cq[1]) >= 0)
+                                store_set_ext((unsigned) store_ext_key(cq[1]), (int) cq[2]);
                             else if (cq[1] == P_PERS)
                             {
                                 unsigned pw[PERS_WORDS];
@@ -775,6 +942,23 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                             send_pers(i_dac);
                             break;
                         }
+                        case DCQ_IR:
+                        {
+                            unsigned char ib[64];
+                            unsigned ch;
+                            devcon_ir_bytes(ib);
+                            ch = ir_cmd(cq[1], cq[2], ib, cq[3]);
+                            if (ch & IR_CH_UPLOAD_SEL)
+                                i_dac.conv_off();       /* its slot is being written over */
+                            if (ch & IR_CH_SELECT)
+                            {
+                                store_set_ext(SX_CONV, ir_selected());
+                                ir_stream(i_dac);
+                            }
+                            if (ch & IR_CH_SLOTS)
+                                publish_ir();
+                            break;
+                        }
                         default:
                             break;
                     }
@@ -784,7 +968,19 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                 if (++disp_div >= DISP_FRAME_MS / BTN_POLL_MS)
                 {
                     disp_div = 0;
-                    if (disp_on())
+                    if (disp_on() && game_active())
+                    {
+                        uint8_t rows[DISP_BANDS], ctrl[DISP_CTRL_BYTES];
+                        game_rows(rows);
+                        if (disp_frame_rows(rows, ctrl))
+                        {
+                            if (is31_write(i2c, 0x00, ctrl, DISP_CTRL_BYTES) == 0)
+                                disp_frames++;
+                            else
+                                disp_errors++;
+                        }
+                    }
+                    else if (disp_on())
                     {
                         int din[DISP_IN_WORDS];
                         uint8_t ctrl[DISP_CTRL_BYTES];
@@ -796,6 +992,47 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                             else
                                 disp_errors++;
                         }
+                    }
+                }
+
+                /* ---- the mic through the noise suppressor, every 50 ms: on with the setting, a
+                 * headset mic, an app recording it and 44.1 / 48 kHz; tile 1 routes it only once
+                 * the suppressor is running, and stops routing before it stops */
+                if (++ns_div >= 10)
+                {
+                    int now_call = ns_call_active();
+                    int want;
+                    ns_div = 0;
+                    if ((unsigned) now_call != in_call)
+                    {
+                        in_call = (unsigned) now_call;
+                        i_dac.set_param(P_CALL, now_call);
+                        if (!now_call)
+                            ns_gave_up = 0;             /* the next call gets a fresh try */
+                    }
+                    want = NS_ENABLE && store_ext(SX_NS) && now_call && (status & ST_HEADSET) && !ns_gave_up
+                        && (fs_now == 44100 || fs_now == 48000);
+                    if (ns_state == 2 && ns_overloaded())
+                    {
+                        ns_gave_up = 1;
+                        want = 0;
+                    }
+                    if (want && ns_state == 0)
+                    {
+                        ns_request(1);
+                        ns_state = 1;
+                    }
+                    else if (want && ns_state == 1 && ns_ready())
+                    {
+                        i_dac.set_param(P_NS_ROUTE, 1);
+                        ns_state = 2;
+                    }
+                    else if (!want && ns_state)
+                    {
+                        if (ns_state == 2)
+                            i_dac.set_param(P_NS_ROUTE, 0);
+                        ns_request(0);
+                        ns_state = 0;
                     }
                 }
 
@@ -830,6 +1067,10 @@ void board_ctrl_task(client interface i2c_master_if i2c, client interface dac_if
                         store_pers(pw);
                         t0[T0_PERS] = pw[0];
                     }
+                    t0[T0_MIDI] = msx_stats();
+                    t0[T0_NS] = ns_status_word(store_ext(SX_NS), ns_state == 2);
+                    t0[T0_GAME] = game_status_word();
+                    t0[T0_IR] = ir_status_word();
                     devcon_publish(t1, t0);
                     /* the self-measurement's results: while it runs, and once when it ends */
                     if (t1[T_MEAS] != meas_word)

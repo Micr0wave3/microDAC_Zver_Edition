@@ -664,6 +664,11 @@ int disp_frame_in(const int in[DISP_IN_WORDS], unsigned dt, unsigned char ctrl[D
     return render(rows, ctrl);
 }
 
+int disp_frame_rows(const unsigned char rows[DISP_BANDS], unsigned char ctrl[DISP_CTRL_BYTES])
+{
+    return render(rows, ctrl);
+}
+
 int disp_frame(const int cdb[DISP_BANDS], unsigned dt_ms, unsigned char ctrl[DISP_CTRL_BYTES])
 {
     int in[DISP_IN_WORDS];

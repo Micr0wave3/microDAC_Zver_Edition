@@ -1,4 +1,4 @@
-# MagSafe Hi-Fi USB-C DAC — rev 3.2 board, firmware 3.2
+# MagSafe Hi-Fi USB-C DAC — rev 3.2 board, firmware 3.5
 
 A bus-powered USB-C headphone DAC on a 64 × 95 mm board, about the size of Apple's MagSafe
 wallet, with one 3.5 mm stereo output. It's built for IEMs and earbuds. Rev 2.1 keeps the
@@ -46,6 +46,23 @@ blue), and each 15 µF DAC reference capacitor is a **10 µF + 4.7 µF pair of 0
 path, the clocks' scheme and the low-noise supplies are unchanged. Firmware 3.1 drives the new
 display driver. The status LEDs moved 2.7 mm towards the keys, so the rev 3.0 case's LED window
 no longer lines up: you're designing the case round this board (`magsafe_hifi_dac_board.step`).
+**Firmware 3.2** (same board) adds a **WebUSB control page** (every setting from Chrome on a
+computer or an Android phone), **upsampling** to 352.8 / 384 kHz that you can switch on and
+off, a **hearing test** that makes a **personal EQ** per ear, ten custom EQ bands, a
+**speakers-in-a-room** crossfeed, **call mic clean-up** (high-pass, noise gate, automatic
+level), six **display modes** with overlays, and a **self-measurement** through a loopback plug
+(frequency response, THD+N, noise; see *Firmware*). **Firmware 3.3** adds a standard **USB MIDI
+port** that carries the same controls, and an **iPhone app** (`firmware/tools/ios`) that does
+everything the control page does; GitHub builds it on one of its Macs and you install it from
+Windows. **Firmware 3.4** puts the spare processing to work: a **convolution engine** (measured
+rooms, and headphone correction designed from AutoEQ data as long FIR filters, four slots in
+flash), **tape, tube and vinyl** character, **neural noise suppression** (RNNoise) on the headset
+mic during calls, **conversation awareness** (the music goes down while you talk, and you can hear
+the room) with a call **sidetone**, and four **games** on the LED display (snake, tetris, pong and
+a rhythm game that follows the beat of your music), with their sounds in the headphones.
+**Firmware 3.5** converts **DSD to PCM** on the chip, so DSD goes through the EQ, the personal EQ,
+the limiters and the listening-dose meter like any other music (or, switched off, the DAC decodes
+it natively, bit-perfect, as before).
 
 ```
 iPhone ──USB-C──▶ ESD ──▶ XMOS XU316 ──I²S──▶ Cirrus CS43131 ──▶ ESD ──▶ 3.5 mm TRRS
@@ -137,7 +154,7 @@ prices. Check both at checkout.
 | `magsafe_hifi_dac_BOM.csv` | Bill of materials with part numbers |
 | `docs/` | Schematic PDF, top assembly drawing, board renders (`render_3d.png`, `render_3d_top.png` from KiCad 10), `preview_top.png` (silkscreen), `copper_layers.png`, `outline_notch_usb.png` (dimensioned outline) |
 | `case/` | **Rev 3.0 case**, kept for reference (made for rev 3.0/3.1; on rev 3.2 the status LEDs sit 2.7 mm higher than its LED window): STEP files for the CNC parts, STEP + STL for the printed ones, drawings, renders and its own `README.md` (seals, hardware, assembly) |
-| `../firmware/` | **In the repository root**, next to this folder: the XMOS USB Audio 2.0 application for this board (firmware 3.2); `firmware/tools/magsafe_ctl.py` (USB dev console; `tools/webusb/index.html` is the same in a browser), `firmware/tools/bin2h.py`, `firmware/test/` (host tests), `firmware/patches/` (lib_xua audio-hub patch for upsampling), `firmware/docs/tps25751_config.md` (settings for TI's TPS25751 tool). The `firmware/...` paths in this README are from the repository root |
+| `firmware/` | XMOS USB Audio 2.0 application for this board (firmware 3.2); `firmware/tools/webusb/index.html` (**the control page**), `firmware/tools/ios/` (**the iPhone app**, with its cloud build), `firmware/tools/magsafe_ctl.py` (USB dev console), `firmware/tools/gen_ups_fir.py` (upsampling filters), `firmware/tools/bin2h.py`, `firmware/patches/` (lib_xua's audio hub with the upsampling hooks, and its MIDI task), `firmware/test/` (host tests), `firmware/docs/tps25751_config.md` (settings for TI's TPS25751 tool) |
 | `gen/` | The Python scripts that generated the schematic, footprints, board, 3D models and case (`rev30_*.py`, `case_rev30.py`); the rev 3.1 re-layout is `rev31_a.py` (bigger footprints) → `rev31_b.py` (display) → `rev31_c.py` (placement) → `rev31_d.py` (rip-up) → routing and repairs (`rev31_fr.py`, `rev31_maze.py`, `rev31_f/keys/u17/dac/ripfor.py`) → `rev31_silk.py`, `sync_board.py`, `rev31_finish.py`; `rev31_casecheck.py` checks the fit in the rev 3.0 case. Rev 3.2: `rev32_u16.py` (display driver), `rev32_leds.py` (status LEDs), `rev32_filt.py` + `rev32_filt_fix.py` (DAC reference capacitors), then `rev31_maze.py`, `rev31_tidy.py`, `rev31_stitch.py` and the finishing scripts; `lcsc_parts.py` (where every part comes from) → `rev32_bom.py` (order lists) and `jlc_export.py` |
 
 ## Board
@@ -393,16 +410,12 @@ to U15; the blue one is a XINGLIGHT part, so check its mark against XINGLIGHT's 
 
 ## Firmware
 
-`firmware/app_usb_aud_magsafe_dac` (in the repository root) is an application for XMOS's
-`lib_xua` USB Audio framework, pinned to lib_xua 5.5.0, lib_i2c 6.4.1, lib_i2s 6.0.1 and
-lib_audio_dsp 1.5.1 (which brings lib_xcore_math 2.4.1). Firmware 3.2 is for the rev 3.2 board.
-It adds **upsampling** on the XMOS (`dsp_ups.c`, ×2/×4/×8 interpolation; it needs the patched
-lib_xua audio hub in `firmware/patches/`, which the build copies in automatically) and a
-**self-measurement** through a loopback plug (`meas.c`: frequency response, THD+N, noise floor
-and channel balance, through the headset ADC), plus a WebUSB version of the dev console
-(`firmware/tools/webusb/index.html`). Firmware 3.1 was 3.0 with the display driver's register
-map changed for the IS31FL3737B. The description below is mostly written for 3.1; see the
-comments in `board.h`, `dsp_ups.h` and `meas.h` for the 3.2 settings. Firmware 3.0 is for
+`firmware/app_usb_aud_magsafe_dac` is an application for XMOS's `lib_xua` USB Audio
+framework, pinned to lib_xua 5.5.0, lib_i2c 6.4.1, lib_i2s 6.0.1 and lib_audio_dsp 1.5.1
+(which brings lib_xcore_math 2.4.1), with two files of lib_xua replaced (`firmware/patches/`, see
+*Upsampling*). Firmware 3.5, 3.4, 3.3, 3.2 and 3.1 are for the rev 3.2 board (3.1: 3.0 with the IS31FL3737B's
+register map; 3.2 to 3.5 add the features below). Firmware 3.4 also carries RNNoise v0.1.1
+(BSD licence, `src/extensions/rnnoise/`, with `README_PORT.md` on the few changes). Firmware 3.0 is for
 the rev 3.0 and 3.1 boards (same circuit; new key order, the headset ADC; IS31FL3733B). On a
 rev 2.4 board, which has no display driver, the display simply stays off
 (three red blinks if you try); on 2.x boards no headset ADC answers, so build with `-DMIC_IN=0`
@@ -418,32 +431,45 @@ to drop the USB input, and keep firmware 2.6's key order (`pins_to_hid()` in `bo
 | File | Tile | Does |
 |---|---|---|
 | `audiohw.xc` | 1 | CS43131 over I²C, oscillator switching, pop-free amp sequence, plug detect, load measurement, DoP switch-over; the DAC controller task |
-| `dac_logic.c` | 1 | the DAC controller's decisions: volume and gain staging, level estimate, safety limits, loudness, filters, settings |
-| `dsp.c`, `dsp_design.c` | 1 | the audio threads (hub, two EQ cores, stereo core, analyser) and their filter design |
-| `board_ctrl.xc` | 0 | the board controller task: buttons, LED, spectrum display driver, USB-C PD controller, settings store, console |
-| `display.c` | 0 | the spectrum display: band levels to bars, fall-off and peak dots, the driver's register pages (rev 2.5) |
-| `headset.c` | 1 | rev 3.0 headset: 3-pole / 4-pole, the remote's keys (clicks, long press), mic gate, MICBIAS calibration; the TLV320ADC3120's registers are set in `audiohw.xc`, the mic path runs in the hub (`dsp.c`) |
+| `dac_logic.c` | 1 | the DAC controller's decisions: volume and gain staging, level estimate, safety limits, loudness, filters, personal EQ, upsampling, settings |
+| `dsp.c`, `dsp_design.c` | 1 | the audio threads (hub, two EQ cores with the mic clean-up, stereo core with the room simulation, analyser) and their filter design |
+| `dsp_ups.c`, `ups_fir.h` | 1 | the upsampler thread and lib_xua's hooks for it; the interpolation filters (`tools/gen_ups_fir.py`) |
+| `meas.c` | 1 | the self-measurement sequence (the sine fits run on the analyser core) |
+| `board_ctrl.xc` | 0 | the board controller task: buttons, LED, display driver, USB-C PD controller, settings store, console |
+| `display.c` | 0 | the display: six modes, the overlays, the idle Game of Life, the driver's register pages |
+| `headset.c` | 1 | rev 3.0 headset: 3-pole / 4-pole, the remote's keys (clicks, long press), mic gate, MICBIAS calibration; the TLV320ADC3120's registers are set in `audiohw.xc`, the mic clean-up runs on the left EQ core (`dsp.c`) |
 | `buttons.c`, `hostvol.c` | 0 | key state machine; the phone's volume from lib_xua |
 | `settings_store.c`, `flash_port.c` | 0 | per-headphone settings in flash, shared safely with USB firmware updates |
 | `devcon.c` | 0 | the USB dev console (vendor requests) |
+| `conv.c` | 1 | firmware 3.4: the convolution engine (its own thread): partitioned FFT convolution, IR resampling, normalisation, the room tail |
+| `dsd2pcm.c` | 1 | firmware 3.5: DSD (DoP) to PCM, in the EQ cores: a 160-tap decimation filter run as byte lookups (`dsd_fir.h`, from `tools/gen_dsd_fir.py`) |
+| `dsp_char.c` | 1 | tape, tube and vinyl character (in the EQ cores; the vinyl's stereo part in the stereo core) |
+| `aware.c`, `sfx.c`, `beat.c` | 1 | own-voice detection for the awareness (left EQ core), the game sounds (stereo core), the beat tracker (analyser) |
+| `ns.c`, `rnnoise/` | 0 | the mic's noise suppressor (its own thread, samples swapped with the left EQ core in an interrupt) |
+| `ir_store.c` | 0 | the four impulse-response slots in flash, the upload, streaming the one in use to tile 1 |
+| `games.c` | 0 | snake, tetris, pong and the rhythm game |
 | `profile.c`, `board.h`, `board_if.h` | both | settings format, options, the interface between the tiles |
 
 ### How the XU316 is used
 
 ```
-tile 0 (6 of 8 cores)                         tile 1 (6 of 8 cores, plus one start-up branch)
-  XUD (USB)  endpoint 0 + console   ┌────────▶ audio hub (I²S) ──L──▶ EQ core L ──┐
-  endpoint buffer   decouple ───────┘            ▲            ──R──▶ EQ core R ──┼──▶ stereo core
-  I²C master ◀──────────────────────────────────┼─ DAC controller             ▲  │
-  board controller ◀── interface (board_if.h) ──▶┘   (volume, safety, ...)     └──┘ two frames behind
-                                                  analyser ◀── ring buffer ── stereo core
+tile 0 (8 of 8 cores)                         tile 1 (8 of 8 cores)
+  XUD (USB)  endpoint 0 + console   ┌────────▶ audio hub (I²S) ──L, mic──▶ EQ core L ──┐
+  endpoint buffer   decouple ───────┘          ▲   │         ──R───────▶ EQ core R ──┼──▶ stereo core ◀──▶ convolution
+  MIDI (3.3)   I²C master ◀────────────────────┼─  │ DAC controller        ▲     ▲    │       (rings)       engine (3.4)
+  board controller ◀── interface (board_if.h) ──▶┘ │ (volume, safety, ...)  │     └────┘ two frames behind
+  noise suppressor (3.4) ◀── one sample each way, every frame, ─────────────┘
+                                                    └─▶ upsampler (when on: 2, 4 or 8 frames back per frame)
+                                                 analyser (+ beat tracker) ◀── ring buffers ── stereo core, mic
 ```
 
 The DSP cores are pipelined: each hands on the previous frame's result before computing the
-next, so the audio thread never waits for arithmetic. The EQ cores run up to eight biquads per
-channel on the XU316's vector unit (lib_audio_dsp's cascaded biquads), plus two slewed loudness
-shelves; the stereo core runs crossfeed, compressor, test generator, average and peak
-limiters; the analyser core measures the A-weighted level and the listening dose and, for
+next, so the audio thread never waits for arithmetic. The EQ cores run up to three 8-biquad
+cascades per channel on the XU316's vector unit (lib_audio_dsp's cascaded biquads: the static
+EQ, then the personal EQ for that ear), plus two slewed loudness shelves; the left one also
+cleans up the headset mic. The stereo core runs crossfeed (with the room simulation),
+compressor, test generator, average and peak limiters, and the display's meters; the analyser
+core measures the A-weighted level and the listening dose, fits the self-measurement's sines, and, for
 the display (or on request from the console), ten octave bands on the stream averaged down to
 about 48 kHz, as a 20 ms frame and a 1 s reading. Each DSP core times itself every frame. If any needs more than
 85 % of a frame at some rate, the firmware switches the DSP off at that rate (bit-exact, LED
@@ -459,11 +485,42 @@ read off a running board.
   loses resolution to the volume control. Whatever headroom the EQ takes (its pre-gain), the
   DAC gives back as long as the phone isn't at full volume; the dev console shows any part it
   couldn't give back.
+- **DSD to PCM** (firmware 3.5, on by default). Each EQ core turns its channel's DoP words into
+  PCM at the stream rate (DSD64 → 176.4 kHz, DSD128 → 352.8 kHz) before its EQ, so DSD gets the
+  same processing and the same safety features as PCM, and the display and dose meter see it.
+  The filter is a 160-tap linear-phase low-pass at the DSD bit rate, decimating by 16: flat to
+  20 kHz within 0.002 dB at DSD64, 117 dB down from 156.4 kHz (everything that would fold into the
+  audio band); 100 % modulation is 0 dBFS, so SACD's 0 dB level is −6 dBFS. The DAC stays in PCM
+  mode; the change is a 16-frame mute and the usual 256-frame fade in. A word without DoP markers
+  counts as DSD silence, so a stream that stops being DoP can't turn into noise. Off
+  (`dsd_pcm 0`, the control page or the app), the DAC decodes DSD itself, bit-perfect, with no DSP,
+  as in 3.4. The LED is magenta for DSD either way.
 - **EQ at every rate.** Five presets (flat, warm, bass, vocal, smooth) and a **custom** slot
-  with up to six bands plus pre-amp, loaded from an AutoEQ `ParametricEQ.txt` with the dev
-  console. Up to 384 kHz.
-- **Crossfeed, two kinds.** bs2b (as before) or a **head model**: the Brown–Duda spherical head
-  with speakers at ±30°, so each ear hears the other channel 261 µs later, shadowed by the head.
+  with up to **ten** bands plus pre-amp (3.1 and older: six), loaded from an AutoEQ
+  `ParametricEQ.txt` with the control page or the dev console. Up to 384 kHz (with the personal
+  EQ as well, 384 kHz may be more than the cores manage: the load guard then makes it bit-exact).
+- **Personal EQ from a hearing test** (firmware 3.2). The control page plays short beep bursts
+  (three 200 ms beeps) in one ear at 250 Hz – 8 kHz and finds the quietest you hear, by the
+  usual audiometry steps (down 10 dB after a yes, up 5 dB after a no, the threshold is the
+  lowest level heard twice going up). Your thresholds, less the normal shape of hearing (ISO 226)
+  and less your best point, become eight peaking bands per ear (0 to +12 dB, by default half the
+  difference). The largest boost comes off the digital level and the DAC gives it back. It is
+  not a medical test: it measures how you hear through these headphones, which is exactly what
+  an EQ can correct. The beeps never go above about 85 dB SPL by the DAC's own estimate.
+- **Crossfeed, three kinds.** bs2b (as before), a **head model** (the Brown–Duda spherical head
+  with speakers at ±30°, so each ear hears the other channel 261 µs later, shadowed by the head),
+  or **speakers in a room** (firmware 3.2): the head model for the direct sound plus the 24
+  first-order reflections of a 4.7 × 5.7 × 2.7 m room (image sources; each has its own delay to
+  each ear, 1/distance and a wall absorption, and the ones that reach an ear round the head go
+  through the head-shadow filter; band-limited to 120 Hz – 7 kHz) and a four-line feedback delay
+  network for a 0.35 s reverb tail. Up to 96 kHz; above that it falls back to the head model.
+- **Upsampling** (firmware 3.2, off by default, `set upsample 1` or the control page). The DAC
+  runs at 352.8 kHz (44.1 kHz family) or 384 kHz (48 kHz family) from any lower stream rate:
+  ×8, ×4 or ×2 on a dedicated core, with a linear-phase filter of 96 taps per phase (flat within
+  0.00001 dB to 0.4535 fs, 135 dB down from 0.5465 fs, about 1 ms of extra latency; the original
+  samples pass unchanged). The CS43131's own filters then work above the audio band. DoP and the
+  self-measurement always run at the stream rate (a short mute while it switches). Switching
+  restarts the I²S link: about 50 ms of silence.
 - **Loudness.** Bass lifts as the volume goes down (0.4 dB per dB below a music level of
   83 dB SPL, up to 12 dB; treble a third of that), so quiet listening doesn't go thin.
 - **Commute compressor.** A gentle stereo compressor (3:1 above −30 dBFS RMS, 6 dB make-up in
@@ -494,24 +551,42 @@ read off a running board.
   blinks red every 8 s. The board has no clock, so it can't tell when a week has passed: reset
   the count yourself (hold PLAY 10 s, or `dose-reset`).
 
-**Spectrum display (rev 2.5 board)**
-- Ten octave bands, 31.5 Hz to 16 kHz, measured on what goes to the DAC (after the EQ, before
-  the DAC's volume, so the display doesn't change with the phone's volume), 50 times a second.
-- A band lights its first LED at −41 dBFS and the red one at −6 dBFS, 5 dB a step. Bars jump up
-  and fall one LED every 60 ms; a peak dot holds 0.7 s. In silence, and during DSD, it is dark.
+**Display (rev 2.5 board on)**
+- **Spectrum:** ten octave bands, 31.5 Hz to 16 kHz, measured on what goes to the DAC (after the
+  EQ, before the DAC's volume, so the display doesn't change with the phone's volume), 50 times a
+  second. A band lights its first LED at −41 dBFS and the red one at −6 dBFS, 5 dB a step. Bars
+  jump up and fall one LED every 60 ms; a peak dot holds 0.7 s. In silence, and during native DSD (DSD to PCM off), it is dark.
+- **Firmware 3.2 modes** (hold NEXT + PREV for 0.5–5 s to step through them; a column flashes
+  to say which): **VU meter** (left on rows 2–4, right on rows 7–9; 0 VU = −18 dBFS, red at +3 VU),
+  **peak meter** (−40 … −0.1 dBFS, falls 20 dB in 1.5 s, a hold dot), **spectrogram** (the
+  bands scrolling in from the red edge, one column every 100 ms), **beat** (ripples, bars or
+  sparks on the bass beats) and **Game of Life**.
+- **Overlays** over any mode: a volume bar when the phone's volume changes, the EQ curve when the
+  preset changes (2 dB per LED from the middle), a battery when charging the phone starts, and
+  the red column when a sample clips. Each can be switched off.
+- **Idle:** 10 s after the music stops the Game of Life runs for 5 minutes, then the display
+  goes dark until music comes back (`set disp_idle 0` keeps it dark).
 - Hold NEXT + PREV together for 5 s to switch it on or off. A short wipe across the bars says it
-  is on. The setting is kept in flash.
-- Dev console: `set display 1`, `set disp_bright 1-8` (default 5), `set disp_top -12` (red
-  LED level, dBFS), `set disp_step 3` (dB per LED), `set disp_peak 0`.
+  is on. Every display setting is kept in flash.
+- Dev console: `set display 1`, `set disp_mode 0-5`, `set disp_overlay 15`, `set disp_idle 1`,
+  `set disp_bright 1-8` (default 5), `set disp_top -12` (red LED level, dBFS), `set disp_step 3`
+  (dB per LED), `set disp_peak 0`.
 - Power: at the default brightness about 0.5 mA per lit LED from the phone, so typically
   10–20 mA, at most 40 mA with every LED lit. Off, the driver sleeps at about 3 µA.
 
 **Headset (rev 3.0 / 3.1 board)**
 - **Mic for calls.** A 4-pole (CTIA) headset's mic goes to the phone as a one-channel USB
   input, so calls and voice memos use it. 24 dB of analogue gain by default (`set mic_gain`,
-  0–42 dB, kept in flash), DC removed in the firmware, muted while a remote key is down and for
-  150 ms after, so the clicks don't reach the call. With a 3-pole plug, or `set mic 0`, the phone
-  gets silence.
+  0–42 dB, kept in flash), muted while a remote key is down and for 150 ms after, so the clicks
+  don't reach the call. With a 3-pole plug, or `set mic 0`, the phone gets silence.
+- **Call clean-up** (firmware 3.2, each part on by default and switchable): a **100 Hz
+  high-pass** (rumble, handling, wind), a gentle **noise gate** (15 dB down between words; it
+  learns the room's noise floor from the quietest moments of the last 1.5 s, so it follows you
+  from a quiet room to a train) and an **automatic level** that holds speech near −20 dBFS
+  (`set mic_target`, −30 … −10), from −6 to +15 dB, coming down fast and going up slowly, and
+  holding its gain while you're silent. It runs on the left EQ core at the stream rate.
+  Video-call apps add their own processing on top; if a call sounds pumped, switch off the
+  gate or the level here (`set mic_gate 0`, `set mic_agc 0`).
 - **Remote keys**, Android / CTIA style: play/pause (one click), next (two), previous (three),
   voice assistant (hold 0.7 s, or the assistant key), vol+ and vol− (held as long as pressed).
   They go out as the same USB media keys as the board's own. Apple's single-button headsets
@@ -521,13 +596,121 @@ read off a running board.
   the key thresholds don't depend on part tolerances.
 - The assistant key is HID *Voice Command* (Android's assistant); iOS may ignore it.
 
+**Self-measurement through a loopback plug** (firmware 3.2)
+- A 4-pole plug wired back into the headset mic input measures the board's own analogue path:
+  tip (L) and ring 1 (R) each through **10 µF + 10 kΩ** to the sleeve (mic), and **4.7 kΩ** from the
+  sleeve to ring 2 (ground), which makes the jack see a headset mic. That is about −20 dB into
+  the mic input. Electrolytics with + towards the sleeve (it sits at about 1.8 V), or film.
+- Start it from the control page or `magsafe_ctl.py measure`. The board sets the mic gain for
+  −12 dBFS at the ADC, then plays 31 sine steps from 20 Hz to 20 kHz in each channel and fits
+  each recorded one (a three-parameter sine fit on the analyser core): frequency response
+  relative to 1 kHz, THD+N at every step, the noise floor and the channel balance. About
+  25 seconds. While it runs every DSP stage, the balance and the swap / polarity are off and the
+  DAC runs at the stream rate; everything comes back afterwards.
+- It measures DAC + headphone amplifier + mic input together. The mic input's coupling capacitor
+  (C80 with the ADC's 10 kΩ, about 14 Hz) takes about 2 dB off at 20 Hz (the page can take it
+  out), and the ADC's own noise and distortion set the floor: THD+N near −90 dB means the
+  analogue path is as good as this method can see. Use a 44.1 or 48 kHz stream (THD+N counts
+  everything up to half the sample rate).
+
+**The control page** (firmware 3.2, `firmware/tools/webusb/index.html`)
+- One HTML file, no install: every setting, the custom EQ with a response plot and AutoEQ
+  import, the hearing test and personal EQ, the measurement with plots, the display, the mic,
+  the generator and live telemetry. It talks to the board over WebUSB, so it needs **Chrome or
+  Edge** (Windows, macOS, Linux, ChromeOS or **Android**: plug the DAC into the phone and set it
+  up there). Safari and iOS have no WebUSB.
+- WebUSB pages must come from `https://` or `localhost`: put the file on any HTTPS host (GitHub
+  Pages works), or on a computer run `python3 -m http.server` in `firmware/tools/webusb` and open
+  `http://localhost:8000`. Chrome on a computer usually opens it straight from the file too.
+- It uses the same vendor requests as the dev console. Linux needs the udev rule below; Windows
+  uses the WinUSB binding lib_xua's descriptors give the DFU interface (the page claims that
+  interface; untested on Windows so far).
+- Optional: build with `-DWEBUSB_LANDING_URL=\"you.github.io/dac\"` (your page's address without
+  `https://`) and Chrome offers to open the page whenever the DAC is plugged in (a WebUSB platform
+  descriptor added to lib_xua's BOS descriptor, alongside its Microsoft OS 2.0 one).
+
+**The iPhone app** (firmware 3.3, `firmware/tools/ios`, *DAC Control*)
+- Everything the control page does, on an iPhone (iOS 16 or later): status, sound settings, the
+  custom EQ with AutoEQ import (paste it or pick the file), the hearing test and personal EQ, the
+  measurement with its plots, display, mic, generator, housekeeping.
+- iPhone apps can't send USB vendor requests, so firmware 3.3 adds a class-compliant **USB MIDI
+  port** (one in, one out, no driver anywhere) and the console's requests travel over it as SysEx:
+  `F0 7D 4D 53 …` (7D is MIDI's manufacturer ID for non-commercial use), one reply per request
+  (`src/extensions/midi_sysex.h` has the format). The MIDI thread runs on tile 0 next to
+  endpoint 0 and hands each request to the same `devcon_handle()`, with its own command queue.
+  Music keeps playing from any app meanwhile. Build with `-DMIDI_CONTROL=0` to leave the port out.
+- **No Mac needed:** put the `firmware/tools/ios` folder in a GitHub repository and GitHub's Macs
+  build it (`.github/workflows/build-ios.yml`: XcodeGen, then an unsigned `xcodebuild`); download
+  the `.ipa` from the run and install it from Windows with **Sideloadly** and your Apple ID (a free
+  one re-signs every 7 days). Step by step: `firmware/tools/ios/README.md`.
+- The DAC also shows up as a MIDI device on computers ("MagSafe Hi-Fi DAC"); it ignores anything
+  but its own SysEx, and answers MIDI's universal identity request.
+
+**Character** (firmware 3.4)
+- **Tape**: soft symmetric saturation behind a treble pre-emphasis (and the de-emphasis after it),
+  the low "head bump", a top end that softens as the drive goes up, wow (0.9 Hz), flutter (6.3 Hz),
+  a slow random drift, and hiss. **Tube**: asymmetric saturation (the second harmonic first, as a
+  single-ended stage), a touch of low warmth, the output transformer's top end. **Vinyl**: mild
+  saturation, a softer top, wow at 33⅓ rpm and warp, surface noise, rumble, crackle and pops, and the
+  cartridge's crosstalk with the bass narrowed towards mono.
+- Drive, noise and wow from 0 to 100 (control page, app, `magsafe_ctl.py char tape 60 30 40`).
+  Small signals keep their level whatever the drive; the saturator is 2× oversampled up to 96 kHz;
+  the modulation and the clicks are the same in both channels, so the image stays put. Runs in
+  the EQ cores (float), up to 192 kHz.
+
+**Convolution** (firmware 3.4)
+- Its own thread on the DSP tile: uniform partitioned FFT convolution (256-sample blocks,
+  512-point FFTs on lib_xcore_math, 96 KB of spectra). An **EQ** (left, right) gets 3072 taps per
+  ear, a **symmetric room** (ipsilateral, contralateral) 3072, a **four-path room** (LL, LR, RL, RR)
+  2048: 64 / 43 ms at 48 kHz. Up to 96 kHz; 16 ms of latency (at 48 kHz).
+- **Rooms** (binaural room impulse responses, from a WAV) take the place of the speakers
+  simulation. Past the IR's end a small reverb network carries the tail on, matched to the IR's
+  own decay (low and high frequencies separately) and level, so a 64 ms IR of a 0.5 s room still
+  sounds like that room.
+- **Headphone correction** from AutoEQ: ParametricEQ.txt (any number of filters: no ten-band
+  limit), GraphicEQ.txt or its results CSV become a 48 kHz FIR filter on the computer or the phone,
+  minimum phase (2048 taps, no delay) or linear phase (1535 taps, 16 ms). The control page, the app
+  and `magsafe_ctl.py` design exactly the same filter (the tests check it to 1e-9).
+- One upload serves every rate: the IR is kept in flash at its own rate (four slots, 68 KB each) and
+  the DAC resamples it (windowed sinc, flat to 0.88 × the lower Nyquist, images and aliases
+  90 dB down) whenever the stream rate changes. It is scaled so the loudest frequency sits 1 dB
+  under full scale, and the DAC volume gives the difference back as it does the EQ's pre-gain.
+- If a block isn't ready in time it plays dry; two bad seconds in a row and the engine steps out
+  until the next load (the console shows its load and late blocks).
+
+**Calls** (firmware 3.4)
+- **Noise suppression**: RNNoise (v0.1.1, its 87k-weight network) cleans the headset mic while an
+  app records it, at 44.1 or 48 kHz, in place of the noise gate (30 ms more delay). It runs on tile
+  0's last free core; the left EQ core swaps one sample each way with it every frame (an interrupt
+  on tile 0, so nothing waits). If it ever falls behind it gives up until the next call and the
+  gate comes back. Same output as upstream RNNoise, bit for bit (host test).
+- **Conversation awareness**: the music goes down (6–30 dB, 15 by default) while you talk into the
+  headset mic. It listens in the speech band against the room's noise floor and learns how much of
+  the music leaks from the earpieces into the mic, so the music itself doesn't set it off; it holds
+  for 1.2 s after you stop. Mode 2 also plays what the mic hears while the music is down (the
+  room, at −20 … +12 dB). Off by default.
+- **Sidetone**: your own voice in the headphones during calls, straight from the mic (no delay),
+  −40 … −6 dB, −24 by default.
+
+**Games** (firmware 3.4, on the display)
+- **VOL+ and VOL− held together for 2 s** opens the menu (and leaves it again); VOL+ and VOL− now
+  wait 100 ms before they go to the phone, as NEXT and PREV do, so the pair never changes the volume.
+  While the menu or a game is up the board's keys play it (VOL+ up, VOL− down, PREV left, NEXT right,
+  PLAY the action) and the music keeps playing; the headset remote still controls the phone.
+- **Snake**, **Tetris** (8 wide, 10 tall), **Pong** against the DAC (first to 5) and **Rhythm**: notes
+  fall in three lanes (PREV, PLAY, NEXT) to the beat the analyser hears in your music (a beat tracker
+  on the onsets of the kick and the hi-hats, 62–188 BPM), or to its own metronome when there's no
+  clear beat. Best scores are kept in flash. Sounds come from the stereo core, at −24 dBFS by default.
+- If the display reads mirrored in your case, build with `-DGAME_MIRROR=1`.
+
 **Experimental (dev unit)**
 - **USB dev console** (`firmware/tools/magsafe_ctl.py`, pyusb): status of everything below,
-  every parameter, AutoEQ import, the generator.
+  every parameter, AutoEQ import, the generator, the personal EQ, the measurement.
 - **Test generator** in the stereo core: sine, pink, white, a left/right identification
-  sequence, polarity pulses and a 20 Hz–20 kHz sweep, at a set level and channel, after the EQ
-  and before the safety limiter. For measuring the board with an audio analyser, or checking
-  a cable.
+  sequence, polarity pulses, a 20 Hz–20 kHz sweep and the hearing test's bursts, at a set level
+  and channel, after the EQ and before the safety limiter. For measuring the board with an audio
+  analyser, or checking a cable. While it runs the amplifier stays on even if the phone sends
+  silence.
 - **Meters:** effective bit depth of the incoming stream (a 16-bit file reading 16 means the
   phone sends it bit-perfect), the audio oscillator's offset from the XMOS crystal in ppm,
   per-core DSP load, output peaks and clips, limiter gain reduction, A-weighted SPL, dose and
@@ -537,22 +720,27 @@ read off a running board.
 - **USB loopback input** (`-DLOOPBACK_IN=1`): a 2-channel USB input carrying exactly what goes
   to the DAC, to record and check the processing on a computer. It replaces the mic input.
 
-**Upsampling (firmware 3.2):** lib_xua runs the DAC link at the USB rate, and its only rate
-converter is a fixed ×3 for voice, so firmware 3.2 patches lib_xua's audio hub
-(`firmware/patches/README.md`) to run the I²S side at ×1, ×2, ×4 or ×8 the stream rate, with the
-interpolation done in `dsp_ups.c`. Off (×1) by default, in which case the hub works exactly as
-the released one. The CS43131's own filters are the alternative.
+**Upsampling and lib_xua.** lib_xua runs the DAC link at the USB rate, and its only rate
+converter is a fixed ×3 for voice, so firmware 3.2 replaces one file of lib_xua 5.5.0, its audio
+hub (`firmware/patches/lib_xua_5.5.0/`, every change marked `MSDAC`, also as a diff): the I²S
+side can run 2, 4 or 8 times faster than the stream, the board picks the ratio before every
+clock set-up, and it can ask for a restart between two sample transfers. Firmware 3.3 replaces a
+second one, `usb_midi.xc` (lib_xua's MIDI UART task), with a call to the board's MIDI thread.
+`CMakeLists.txt` copies both over the fetched library at configure time and stops if lib_xua
+isn't 5.5.0.
 
 ### Buttons
 
 | Buttons | Does |
 |---|---|
 | tap PLAY | Play/Pause (sent on release) |
-| VOL+ / VOL− / NEXT / PREV | as labelled (phone media keys); NEXT and PREV go out 100 ms after the press |
-| hold NEXT + PREV 5 s | spectrum display on / off (rev 2.5 board) |
+| VOL+ / VOL− / NEXT / PREV | as labelled (phone media keys); they go out 100 ms after the press |
+| hold NEXT + PREV 5 s | display on / off (rev 2.5 board) |
+| hold NEXT + PREV 0.5–5 s, let go | next display mode (firmware 3.2) |
+| hold VOL+ + VOL− 2 s | the game menu, or leave it (firmware 3.4; then the keys play the game) |
 | hold PLAY, then VOL+ / VOL− | DAC trim up / down 1 dB |
 | hold PLAY, then NEXT / PREV | next / previous EQ preset (custom only once it has bands) |
-| hold PLAY, let go after 1 s | crossfeed: off → bs2b → head model → off |
+| hold PLAY, let go after 1 s | crossfeed: off → bs2b → head model → speakers → off |
 | … after 2.5 s | loudness on / off |
 | … after 5 s | commute compressor on / off |
 | … after 10 s | reset the listening dose |
@@ -562,8 +750,9 @@ on the board's keys only.
 
 While PLAY is held, the LED blinks cyan at 1 s, yellow at 2.5 s, magenta at 5 s and white at
 10 s, so you can tell what letting go will do. Two keys squeezed together, or PLAY and another
-key within 250 ms, do nothing until all are released. NEXT and PREV wait 100 ms before they go
-to the phone, so pressing the pair for the display never skips a track first.
+key within 250 ms, do nothing until all are released. NEXT, PREV, VOL+ and VOL− wait 100 ms before
+they go to the phone, so pressing a pair for the display or the games never skips a track or changes
+the volume first.
 
 ### LED
 
@@ -577,7 +766,8 @@ to the phone, so pressing the pair for the display never skips a track first.
 | 1 / 2 / 3 cyan at plug-in | output range chosen: 1 / 1.41 / 1.73 V |
 | two green / one white after that | headphone recognised / new headphone |
 | n white (one red = flat) | EQ preset n (the custom slot is 5) |
-| two / three cyan, one red | crossfeed bs2b / head model, off |
+| two / three / four cyan, one red | crossfeed bs2b / head model / speakers, off |
+| two blue / three green / three red | measurement started / done / failed |
 | two yellow / one red | loudness on / off |
 | two magenta / one red | compressor on / off |
 | long white | dose reset |
@@ -588,6 +778,7 @@ to the phone, so pressing the pair for the display never skips a track first.
 | five red at power-up | configuration load failed |
 | one red after NEXT + PREV | spectrum display off (on: the display wipes across instead) |
 | three quick red after NEXT + PREV | no display driver answering (a rev 2.4 board, or U16 not soldered) |
+| three quick green / one white | game menu opened / left (firmware 3.4) |
 
 ### Dev console
 
@@ -599,13 +790,30 @@ python3 firmware/tools/magsafe_ctl.py eq-import "Truthear Zero ParametricEQ.txt"
 python3 firmware/tools/magsafe_ctl.py gen sine 1000 -20     # 1 kHz at -20 dBFS, both channels
 python3 firmware/tools/magsafe_ctl.py set display 1         # rev 2.5: spectrum display on
 python3 firmware/tools/magsafe_ctl.py set mic_gain 30       # rev 3.0: headset mic gain, dB
+python3 firmware/tools/magsafe_ctl.py set upsample 1        # DAC at 352.8 / 384 kHz
+python3 firmware/tools/magsafe_ctl.py measure               # loopback plug in: measure the board
+python3 firmware/tools/magsafe_ctl.py pers-show             # the personal EQ the hearing test made
 python3 firmware/tools/magsafe_ctl.py params                # everything "set" knows
+python3 firmware/tools/magsafe_ctl.py char vinyl 30 50 40   # 3.4: vinyl, drive 30, noise 50, wow 40
+python3 firmware/tools/magsafe_ctl.py ir-autoeq 0 "Truthear Zero ParametricEQ.txt"   # needs numpy
+python3 firmware/tools/magsafe_ctl.py ir-wav 1 studio_brir.wav room   # a two-channel symmetric room
+python3 firmware/tools/magsafe_ctl.py ir-list               # the slots; ir-select 0 / off
+python3 firmware/tools/magsafe_ctl.py aware duck 15         # music 15 dB down while you talk
+python3 firmware/tools/magsafe_ctl.py game rhythm
+```
+
+On Linux, let your user reach the board without sudo (for the console and the control page):
+
+```sh
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="20b1", ATTR{idProduct}=="0016", MODE="0666"' | sudo tee /etc/udev/rules.d/70-magsafe-dac.rules
+sudo udevadm control --reload-rules   # then replug the DAC
 ```
 
 The console uses USB vendor requests on endpoint 0, which macOS and Linux allow without a
 driver. On Windows, libusb needs a WinUSB binding (lib_xua's MS OS descriptors give one to the
 DFU interface; untested). Phones don't offer this, so it is a computer-side tool; the settings
-it makes are saved with the headphone's profile and stay on the board.
+it makes are saved with the headphone's profile and stay on the board. For a phone, use the
+control page in Chrome on Android.
 
 ### Options
 
@@ -614,15 +822,29 @@ setting (`EQ_DEFAULT_PRESET`, `XFEED_DEFAULT`, `LOUDNESS_DEFAULT`, `TRIM_*`,
 `DAC_FILTER_DEFAULT`, `DAC_HPF_ENABLE`, `SAFETY_*`, `SENS_*_DBV`), `DSP_MAX_FS` (384000) and
 `DSP_LOAD_LIMIT_PCT` (85), `IDLE_TIMEOUT_S`, `HP_DETECT_INVERT`, `PAUSE_ON_UNPLUG`,
 `AUTO_GAIN`, `VOLUME_IN_DAC`, the rev 3.0 headset's `MIC_IN`, `MIC_GAIN_DEFAULT_DB` and
-`REMOTE_DEFAULT`, and the experimental `DEVCON_ENABLE`, `XSCOPE_PROBES`, `LOOPBACK_IN`.
+`REMOTE_DEFAULT`, firmware 3.2's `UPSAMPLE_DEFAULT` (0), `BINAURAL_MAX_FS` (96000),
+`MIC_HPF_DEFAULT`, `MIC_GATE_DEFAULT`, `MIC_AGC_DEFAULT` (1) and `WEBUSB_LANDING_URL` (unset),
+firmware 3.4's `CONV_MAX_FS` (96000), `CONV_ARENA_KB` (96: the convolution engine's spectra; 64
+gives 2048 / 1280 taps and 32 KB back), `CHAR_MAX_FS` (192000), `NS_ENABLE` (1: 0 builds without
+the noise suppressor, its thread and RNNoise), `NS_DEFAULT` (1), `AWARE_DEFAULT`
+(0), `DUCK_DB_DEFAULT` (15), `TALK_DB_DEFAULT` (0), `SIDETONE_DEFAULT` (−24), `SFX_DB_DEFAULT` (−24)
+and `GAME_MIRROR` (0), firmware 3.5's `DSD_PCM_DEFAULT` (1) and `DSD_PCM_MAX_FS` (352800; 176400
+converts DSD64 only and leaves DSD128 native), and the experimental `DEVCON_ENABLE`, `XSCOPE_PROBES`, `LOOPBACK_IN`.
 
 ### Saved settings and the flash
 
 Settings live in the flash's data partition: the eight headphone profiles, the custom EQ, the
-dose and a boot counter, about 200 bytes written to a fresh 256-byte page five seconds after a
+personal EQ, the options (upsampling, DSD to PCM, mic clean-up, display), the dose and a boot counter, 252
+bytes written to a fresh 256-byte page five seconds after a
 change (the dose alone at most every ten minutes), in a ring of four 4 KB sectors. A write lost
 to a power cut costs one page; the previous copy is still there. USB firmware updates and
-settings writes take turns on the flash (a lock in `flash_port.c`).
+settings writes take turns on the flash (a lock in `flash_port.c`). Firmware 3.2 reads the
+settings 3.1 and older saved (version 1, six bands) and rewrites them in its own format.
+Firmware 3.4 keeps its newer settings (character, noise suppression, awareness, sidetone, game
+sounds, the IR in use, the games' best scores) in a second, 64-byte image in its own ring (sectors
+5–6), written the same way, and the four impulse responses from sector 16 on (17 sectors each:
+a header page, then the 16-bit taps). An upload erases each sector just before writing it and writes
+the header last, after reading the data back against its CRC, so a slot is complete or empty.
 
 The data partition only exists if `xflash` is told to leave one: flash with
 `--boot-partition-size 0x200000` (below), which keeps 2 MB for the factory and upgrade images and
@@ -648,7 +870,8 @@ Build and flash with the XMOS XTC tools (15.3 or later) and an XTAG-4 on J3:
 
 ```sh
 cd firmware/app_usb_aud_magsafe_dac
-cmake -G "Unix Makefiles" -B build      # first run fetches lib_xua, lib_audio_dsp and friends
+cmake -G "Unix Makefiles" -B build      # first run fetches lib_xua, lib_audio_dsp and friends,
+                                        # then puts firmware/patches' audio hub into lib_xua
 xmake -C build
 xflash --boot-partition-size 0x200000 --factory bin/app_usb_aud_magsafe_dac.xe   # first time, XTAG
 ```
@@ -659,8 +882,64 @@ The C parts (DSP pipeline, DAC policy, settings store, buttons, console, profile
 tests that run on a PC with gcc: `firmware/test/run_tests.sh`. They run the real DSP code
 on pthreads, with lib_audio_dsp's own filter design and C models of its assembly routines,
 and check things like the bit-exact path, EQ curves, giveback, crossfeed delay, limiter
-ceiling, DoP pass-through, generator, level estimate, flash recovery and (3.0) the headset
-remote, 3-pole detection, calibration and mic path (123 checks).
+ceiling, DoP pass-through, generator, level estimate, flash recovery, (3.0) the headset
+remote, 3-pole detection, calibration and mic path, and (3.2) ten-band and personal EQ, the
+room simulation's reflections and decay, the hearing-test bursts, the mic clean-up, the display
+modes and overlays, the settings migration, the upsampler (its error is 120 dB below the signal
+and its images 125 dB down, run through the same calls the patched hub makes) and a complete
+self-measurement through a simulated loopback plug, and (3.3) the console over MIDI SysEx: event
+packets in every form a host may use, the longest replies, malformed and foreign messages, the
+two command queues, the identity reply and a host that stops reading, and (3.4) the convolution
+engine against a direct convolution (every kind, the path routing, the resampler's flatness and
+images, the room tail's decay and level, late blocks, overload, a stall, rate changes), the
+character effects (unity small-signal gain, the harmonics, oversampling, wow, crackle in both
+channels), the IR upload through the console into the flash (CRC, order, short, bad headers,
+deleting the slot in use, a power cycle), the settings' second ring, the beat tracker, the
+own-voice detector against music leaking into the mic, the noise suppressor's sample exchange
+and its give-up, every game played by a bot, and through the whole pipeline: character, an IR
+built at the stream rate with its giveback, a room replacing the speakers simulation, ducking,
+talk-through, sidetone, the game sounds, and RNNoise in the mic path, and (3.5) the DSD-to-PCM
+converter against the filter written out in double precision, its DC, level and delay on a
+sigma-delta-modulated sine, DSD silence and non-DoP words, and through the pipeline: the DAC left in
+PCM mode, the mute while the filter fills, the DSP on converted DSD, upsampling, and back to PCM
+(352 checks, plus RNNoise
+against upstream v0.1.1, bit for bit). The iPhone app's own logic has tests too
+(`firmware/tools/ios/test_core.sh`, 61 checks, run by every cloud build): its SysEx and UMP
+packing, decoding, EQ maths, the hearing test and the IR designer (against the Python one), with
+round trips through a stand-in DAC built from the firmware's own `midi_sysex.c` and `devcon.c`.
+
+**What hasn't been tried on hardware yet:** firmware 3.2 has been checked with the host tests
+only. It has not been built with the XMOS tools here, so expect a round of compiler fixes on
+the first `xmake`, above all in the XC files (`audiohw.xc`, `board_ctrl.xc`) and the patched
+audio hub. Things only the board can show: whether the hub keeps I²S timing at 384 kHz with the
+upsampler's hooks, the cores' real load (read it off the control page's DSP card), and the
+WebUSB page on Windows. Firmware 3.3 adds two XC files to that list (`board_midi.xc` and the
+replaced `usb_midi.xc`) and a seventh thread on tile 0 (if the build runs out of channel ends,
+`-DMIDI_CONTROL=0` takes the MIDI port out again). The iPhone app has only been compiled here
+against stand-ins for Apple's frameworks; your first GitHub run is its first real build, so it
+may need a fix or two (send me the `error:` lines).
+Firmware 3.4 fills both tiles (8 threads each) and has the most to prove on the chip:
+- **Memory.** The convolution engine takes about 140 KB of tile 1 (its 96 KB of spectra, the rings,
+  the tail), RNNoise about 130 KB of tile 0 (its weights and state). The first build's memory report
+  says whether it fits; if tile 1 is short, `-DCONV_ARENA_KB=64` gives 32 KB back.
+- **Speed.** RNNoise needs roughly 25 million operations a second; a core gets 75 MIPS with all
+  eight running, so it should fit, but only the chip can say (the Calls card shows its load; it
+  steps aside by itself if it falls behind). The convolution engine's load at 96 kHz with a room
+  is the other one to watch (Effects card: load and late blocks). XUD with 8 threads on tile 0 is a
+  configuration XMOS allows on xcore.ai, but worth a long listening test.
+- **The XC** in `board_ctrl.xc`, `audiohw.xc` and the interrupt code in `ns.c` (lib_xcore's
+  interrupt macros) has only been read, not compiled.
+- **The way out** if tile 0 is the problem (out of memory, threads or channel ends, or `ns.c`
+  won't compile): `-DEXTRA_BUILD_FLAGS="-DNS_ENABLE=0"` leaves the noise suppressor out entirely
+  (its thread, RNNoise, about 130 KB); everything else in 3.4 stays, and calls keep the noise gate.
+  Send me the message either way.
+
+Firmware 3.5's DSD to PCM adds about 10 KB to tile 1 (its tables) and about 100 instructions per
+frame to each EQ core while DSD plays. At DSD64 (176.4 kHz) a core has about 425 instructions a
+frame; at DSD128 (352.8 kHz) only about 210, shared with the EQ, so DSD128 with the EQ on may trip
+the overload guard (the DSP then switches off, the conversion keeps going) or, worse, crackle. If it
+does, `-DDSD_PCM_MAX_FS=176400` leaves DSD128 native. The converted level against the DAC's own DSD
+decoder has not been compared on a board.
 
 ## Check before you order
 

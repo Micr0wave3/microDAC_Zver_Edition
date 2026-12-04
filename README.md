@@ -7,7 +7,7 @@ made to be ordered from JLCPCB + LCSC and soldered by hand.
 
 ![Rev 3.2 board, 3D render](magsafe_hifi_dac/docs/render_3d.png)
 
-**Current state:** board **rev 3.2**, firmware **3.2**. The board passes KiCad DRC/ERC. The
+**Current state:** board **rev 3.2**, firmware **3.5**. The board passes KiCad DRC/ERC. The
 firmware has **not yet been compiled for or run on the XU316** (see [Status](#status)).
 
 ## Highlights
@@ -29,8 +29,13 @@ firmware has **not yet been compiled for or run on the XU316** (see [Status](#st
 - **Built for rain**: IPX8 USB-C sockets and IP67 keys. A CNC aluminium case with TPU keys was
   designed for the rev 3.0 board.
 - **DSP on the XMOS**: EQ presets and AutoEQ import, crossfeed, loudness, compressor, the DAC's
-  filters, per-headphone settings in flash, hearing-safety limiters and a listening-dose meter.
-  With all of it off, the audio path stays bit-exact.
+  filters, per-headphone settings in flash, hearing-safety limiters and a listening-dose meter,
+  a hearing test with a personal EQ, upsampling, a convolution engine (AutoEQ correction, measured
+  rooms), tape/tube/vinyl character, RNNoise on calls, conversation awareness and games on the
+  display. DSD can be converted to PCM on the chip (firmware 3.5), so the EQ and the safety
+  features work on it too. With all of it off, the audio path stays bit-exact.
+- **Control** from Chrome (WebUSB control page), a Python console, or the **iPhone app**
+  (`firmware/tools/ios`, built on GitHub's Macs).
 - **Parts cost** about 47 CHF for one board (LCSC plus three parts from DigiKey), about 62 CHF
   with the PCB.
 
@@ -56,10 +61,10 @@ iPhone ──USB-C──▶ XMOS XU316 ──I²S──▶ CS43131 DAC + amp ─
 | `magsafe_hifi_dac/docs/` | Schematic PDF, assembly drawing, renders |
 | [`magsafe_hifi_dac/case/`](magsafe_hifi_dac/case/README.md) | Rev 3.0 sealed aluminium case: STEP/STL, drawings, renders, assembly notes |
 | `magsafe_hifi_dac/gen/` | The Python scripts that generated the schematic, board, 3D models and case |
-| `firmware/app_usb_aud_magsafe_dac/` | XMOS `lib_xua` application, firmware 3.2 |
-| `firmware/patches/` | lib_xua 5.5.0 audio hub with upsampling hooks, copied over the fetched library at configure time |
+| `firmware/app_usb_aud_magsafe_dac/` | XMOS `lib_xua` application, firmware 3.5 |
+| `firmware/patches/` | lib_xua 5.5.0 audio hub with upsampling hooks and its USB MIDI task (the app's console), copied over the fetched library at configure time |
 | `firmware/test/` | Host tests for the firmware's C modules (gcc + pthreads) |
-| `firmware/tools/` | `magsafe_ctl.py` USB dev console, its WebUSB twin `webusb/index.html`, `bin2h.py`, `gen_ups_fir.py` |
+| `firmware/tools/` | `magsafe_ctl.py` USB dev console, its WebUSB twin `webusb/index.html`, the iPhone app `ios/`, `ir_design.py`, `bin2h.py`, `gen_ups_fir.py`, `gen_dsd_fir.py` |
 | `firmware/docs/` | TPS25751 configuration for charge-through |
 
 ## Getting started
@@ -103,7 +108,8 @@ python3 firmware/tools/magsafe_ctl.py status             # live status, settings
 - **Hardware, rev 3.2:** checked in KiCad 7.0.11 and 10.0.6. DRC shows 0 errors, 0 unconnected
   pads and no schematic/board differences, and ERC shows no errors. Not built yet.
 - **Firmware:** written against the lib_xua, lib_audio_dsp, lib_dfu and lib_xud sources. The C
-  modules compile with gcc and pass the host tests, but the XC parts have never been built with
+  modules compile with gcc and pass the host tests (352 checks, RNNoise bit-exact against
+  upstream), but the XC parts have never been built with
   the XMOS tools, so expect compile fixes on the first build.
 - **Before ordering**, read
   [Check before you order](magsafe_hifi_dac/README.md#check-before-you-order). It lists the

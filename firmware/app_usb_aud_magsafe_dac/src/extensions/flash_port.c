@@ -111,7 +111,7 @@ int fp_erase_sector(unsigned s)
 
 #else /* host build: a RAM flash for the tests in firmware/test */
 
-#define SIM_SECTORS     (8)
+#define SIM_SECTORS     (96)        /* the settings rings and the IR slots (ir_store.h) */
 #define SIM_PAGES       (16)
 uint8_t g_sim_flash[SIM_SECTORS * SIM_PAGES][STORE_PAGE_BYTES];
 int g_sim_flash_inited = 0;

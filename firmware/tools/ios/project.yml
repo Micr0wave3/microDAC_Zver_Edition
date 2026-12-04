@@ -1,0 +1,54 @@
+# XcodeGen spec for the DAC Control app (https://github.com/yonaskolb/XcodeGen).
+# The cloud build (.github/workflows/build-ios.yml) runs `xcodegen generate` to make the Xcode
+# project from this, so there is no .xcodeproj to keep in step. On a Mac: brew install xcodegen,
+# then `xcodegen generate` here and open DacControl.xcodeproj.
+name: DacControl
+options:
+  bundleIdPrefix: diy.magsafedac
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+targets:
+  DacControl:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: MagSafeDAC
+    info:
+      path: MagSafeDAC/Info.plist
+      properties:
+        CFBundleDisplayName: DAC Control
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: diy.magsafedac.control
+        PRODUCT_NAME: DacControl
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_PREVIEWS: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
