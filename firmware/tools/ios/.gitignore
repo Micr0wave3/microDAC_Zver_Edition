@@ -1,0 +1,9 @@
+# generated or built
+.build-tests/
+build/
+build.log
+Payload/
+*.ipa
+DacControl.xcodeproj/
+MagSafeDAC/Info.plist
+.DS_Store

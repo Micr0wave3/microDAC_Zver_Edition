@@ -21,8 +21,9 @@ set(APP_COMPILER_FLAGS ${EXTRA_BUILD_FLAGS}
 
 XMOS_REGISTER_APP()
 
-# Firmware 3.2: lib_xua's audio hub with the upsampling hooks (firmware/patches/README.md). The
-# library is fetched above; its hub source is replaced before anything is compiled.
+# Firmware 3.2: lib_xua's audio hub with the upsampling hooks; firmware 3.3: its USB MIDI task,
+# which carries the control console as SysEx (firmware/patches/README.md). The library is fetched
+# above; the two sources are replaced before anything is compiled.
 set(XUA_DIR ${XMOS_SANDBOX_DIR}/lib_xua/lib_xua)
 file(STRINGS ${XUA_DIR}/lib_build_info.cmake XUA_VERSION_LINE REGEX "LIB_VERSION")
 if(NOT XUA_VERSION_LINE MATCHES "5\\.5\\.0")
@@ -30,3 +31,5 @@ if(NOT XUA_VERSION_LINE MATCHES "5\\.5\\.0")
 endif()
 configure_file(${CMAKE_CURRENT_LIST_DIR}/../patches/lib_xua_5.5.0/src/core/audiohub/xua_audiohub.xc
                ${XUA_DIR}/src/core/audiohub/xua_audiohub.xc COPYONLY)
+configure_file(${CMAKE_CURRENT_LIST_DIR}/../patches/lib_xua_5.5.0/src/midi/usb_midi.xc
+               ${XUA_DIR}/src/midi/usb_midi.xc COPYONLY)

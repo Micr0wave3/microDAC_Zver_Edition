@@ -41,6 +41,29 @@ void     store_set_opts(unsigned w);
 void     store_pers(unsigned w[PERS_WORDS]);
 void     store_set_pers(const unsigned w[PERS_WORDS]);
 
+/* firmware 3.4: the newer global settings and the games' best scores, in their own small ring
+ * (sectors 5-6, the same scheme as the main image). Keys SX_*; store_ext_key() maps a P_* key to
+ * its SX_* key (-1 if it isn't one of them). Values start at their build defaults. */
+#define SX_CHAR                 (0)
+#define SX_CHAR_DRIVE           (1)
+#define SX_CHAR_NOISE           (2)
+#define SX_CHAR_WOW             (3)
+#define SX_CONV                 (4)         /* IR slot, -1 none */
+#define SX_NS                   (5)
+#define SX_AWARE                (6)
+#define SX_DUCK_DB              (7)
+#define SX_TALK_DB              (8)
+#define SX_SIDETONE             (9)
+#define SX_SFX_DB               (10)
+#define SX_BEST0                (11)        /* best score, game 1 (GAME_SNAKE) ... game 4 */
+#define SX_N                    (24)        /* the rest is spare */
+#define EXT_FIRST_SECTOR        (5)
+#define EXT_SECTORS             (2)
+
+int      store_ext(unsigned sx);
+void     store_set_ext(unsigned sx, int v);
+int      store_ext_key(unsigned p_key);
+
 /* listening dose */
 unsigned store_dose(void);                                      /* mPa2s */
 unsigned store_play_s(void);

@@ -1,4 +1,4 @@
-// MagSafe hi-fi DAC, firmware 3.2: what the DAC controller decides (dac_logic.c), kept apart from
+// MagSafe hi-fi DAC, firmware 3.4: what the DAC controller decides (dac_logic.c), kept apart from
 // the I2C register work in audiohw.xc so it can be tested on a PC. Callable from C and XC; every
 // function runs in the DAC controller task on tile 1.
 #ifndef DAC_LOGIC_H_
@@ -61,5 +61,13 @@ int      dl_take_eq_curve(unsigned d[3]);                       /* 1 when EV_EQ_
 int      dl_mic_gain_override(void);                            /* dB while measuring, else -1 */
 int      dl_generator_on(void);                                 /* keeps the amplifier awake */
 unsigned dl_block(unsigned id, unsigned d[], unsigned n);      /* BLK_*: words written */
+
+/* firmware 3.4: the IR from tile 0 for the convolution engine (conv.h). dl_conv_load() returns the
+ * taps per path to send (0: nothing now; it asks again with EV_CONV_RELOAD once there's a rate). */
+unsigned dl_conv_load(unsigned kind, unsigned paths, unsigned taps, unsigned fs_ir, int gain_cdb);
+void     dl_conv_data(unsigned w[], unsigned n);
+void     dl_conv_done(void);
+void     dl_conv_off(void);
+int      dl_take_conv_reload(void);                     /* 1 when EV_CONV_RELOAD is due */
 
 #endif

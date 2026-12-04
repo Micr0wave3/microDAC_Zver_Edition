@@ -31,7 +31,9 @@
 #define DI_PK_R                 (13)
 #define DI_CLIPS                (14)        /* clip count (total) */
 #define DI_FLAGS                (15)        /* ST_* status */
-#define DISP_IN_WORDS           (16)
+#define DI_BEAT                 (16)        /* firmware 3.4: beat period, ms (0 none) | confidence % << 16 */
+#define DI_BEAT_AGO             (17)        /*   ms since the last beat (0xFFFF none) */
+#define DISP_IN_WORDS           (18)
 
 /* IS31FL3737B registers (page select and function page as on the IS31FL3733B) */
 #define IS31_REG_UNLOCK         (0xFE)      /* write 0xC5 before every page select */
@@ -72,6 +74,8 @@ void     disp_charging(int on);                             /* the bar shows whe
 /* one frame: the input above and the time since the last frame; writes the on / off bitmap and
  * returns 1 if it differs from the last one */
 int      disp_frame_in(const int in[DISP_IN_WORDS], unsigned dt_ms, unsigned char ctrl[DISP_CTRL_BYTES]);
+/* firmware 3.4: a picture of its own (the games): rows[b] bit l lights row b, column l */
+int      disp_frame_rows(const unsigned char rows[DISP_BANDS], unsigned char ctrl[DISP_CTRL_BYTES]);
 /* the spectrum alone (band levels, music playing): firmware 3.1's call */
 int      disp_frame(const int cdb[DISP_BANDS], unsigned dt_ms, unsigned char ctrl[DISP_CTRL_BYTES]);
 /* where an LED lives */

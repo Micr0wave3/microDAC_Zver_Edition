@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "xcore_compat.h"
 #include "dsp.h"
+#include "dsp_char.h"
 
 #define HEAD_DELAY_LEN          (256)       /* contralateral delay line, enough for 384 kHz */
 #define RING_LEN                (8192)      /* stereo core -> analyser, mono samples */
@@ -62,6 +63,10 @@ typedef struct {
     int             lim;
     limiter_t       lim_init;
     int             gen;
+    /* firmware 3.4 */
+    char_design_t   chr;                    /* tape / tube / vinyl, both EQ cores (same design) */
+    int             conv;                   /* convolution engine after the crossfeed */
+    int             mix;                    /* the mix stage: awareness, sidetone, game sounds */
 } dsp_bank_t;
 
 extern dsp_bank_t       g_dsp_bank[2];

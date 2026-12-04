@@ -1,4 +1,4 @@
-// MagSafe hi-fi DAC, firmware 3.2 (rev 3.2 board: IS31FL3737B display driver; firmware 3.0 is
+// MagSafe hi-fi DAC, firmware 3.5 (rev 3.2 board: IS31FL3737B display driver; firmware 3.0 is
 // the one for rev 2.5-3.1 boards with the IS31FL3733B; 2.x boards have no headset ADC and simply
 // report none): build options, I2C addresses and the codes
 // shared by the tile-0 board controller and the tile-1 DAC controller. Usable from C and XC.
@@ -6,7 +6,7 @@
 #define BOARD_H_
 
 #define FW_VERSION_MAJOR        (3)
-#define FW_VERSION_MINOR        (2)
+#define FW_VERSION_MINOR        (5)
 #define FW_VERSION_PATCH        (0)
 #define FW_VERSION_WORD         ((FW_VERSION_MAJOR << 16) | (FW_VERSION_MINOR << 8) | FW_VERSION_PATCH)
 
@@ -96,9 +96,50 @@
 #define BINAURAL_MAX_FS         (96000)     /* speakers-in-a-room crossfeed up to this rate; above it the
                                                head model alone (its delay lines are sized for 96 kHz) */
 #endif
+/* Firmware 3.4 */
+#ifndef CONV_MAX_FS
+#define CONV_MAX_FS             (96000)     /* convolution engine (conv.c) up to this rate, off above */
+#endif
+#ifndef CHAR_MAX_FS
+#define CHAR_MAX_FS             (192000)    /* tape / tube / vinyl (dsp_char.c) up to this rate */
+#endif
+#ifndef NS_ENABLE
+#define NS_ENABLE               (1)         /* 0: built without the noise suppressor (tile 0 gets a thread */
+#endif                                      /*    and about 130 KB back; calls keep the gate)            */
+#ifndef NS_DEFAULT
+#define NS_DEFAULT              (1)         /* neural noise suppression (RNNoise, ns.c) on calls */
+#endif
+#ifndef AWARE_DEFAULT
+#define AWARE_DEFAULT           (0)         /* conversation awareness: 0 off, 1 duck, 2 duck + talk-through */
+#endif
+#ifndef DUCK_DB_DEFAULT
+#define DUCK_DB_DEFAULT         (15)        /* how far the music goes down while you talk */
+#endif
+#ifndef SFX_DB_DEFAULT
+#define SFX_DB_DEFAULT          (-24)       /* game sounds, dBFS */
+#endif
+#ifndef TALK_DB_DEFAULT
+#define TALK_DB_DEFAULT         (0)         /* talk-through: the room at its own level */
+#endif
+#ifndef SIDETONE_DEFAULT
+#define SIDETONE_DEFAULT        (-24)       /* your voice in the headphones on calls, dB (0 = off) */
+#endif
+#define CHAR_DRIVE_DEFAULT      (40)
+#define CHAR_NOISE_DEFAULT      (30)
+#define CHAR_WOW_DEFAULT        (30)
 #ifndef UPSAMPLE_DEFAULT
 #define UPSAMPLE_DEFAULT        (0)         /* send the DAC 352.8 / 384 kHz (dsp_ups.c); off = native rate */
 #endif
+#ifndef DSD_PCM_DEFAULT
+#define DSD_PCM_DEFAULT         (1)         /* firmware 3.5: DSD (DoP) converted to PCM (dsd2pcm.c), so the EQ,
+                                               the limiters and the dose meter work on it; 0 = the DAC
+                                               decodes DSD itself, bit-perfect, no DSP */
+#endif
+#ifndef DSD_PCM_MAX_FS
+#define DSD_PCM_MAX_FS          (352800)    /* convert DoP up to this stream rate (176400: DSD64 only,
+                                               DSD128 then plays native) */
+#endif
+#define DSD_FLUSH_FRAMES        (16)        /* silent frames while the converter's filter fills */
 #ifndef MIC_HPF_DEFAULT
 #define MIC_HPF_DEFAULT         (1)         /* headset mic clean-up (dsp.c): 100 Hz high-pass */
 #endif
@@ -162,6 +203,7 @@
 #define CMD_MEAS_START          (11)        /* self-measurement through a loopback plug (meas.c) */
 #define CMD_MEAS_ABORT          (12)
 #define CMD_MEAS_FORCE          (13)        /* the same, even when the jack logic sees no mic line */
+#define CMD_GAME                (14)        /* VOL+ and VOL- held 2 s: game menu / leave (tile 0) */
 
 /* ---------------------------------------------------------------- parameters (set_param keys)
  * Profile parameters are remembered per headphone; the rest are runtime or global. */
@@ -215,6 +257,56 @@
 #define P_PERS                  (67)        /* personal (hearing-test) EQ on / off; the curve: DC_SET_PERS */
 #define P_GEN_TRIGGER           (68)        /* restart the GEN_BURST tone burst (runtime) */
 #define P_MIC_TARGET            (69)        /* mic automatic level target, dBFS -30 ... -10 */
+/* firmware 3.4 */
+#define P_CHAR                  (70)        /* CHAR_*: tape / tube / vinyl character */
+#define P_CHAR_DRIVE            (71)        /*   0-100: saturation */
+#define P_CHAR_NOISE            (72)        /*   0-100: hiss, surface noise and crackle */
+#define P_CHAR_WOW              (73)        /*   0-100: wow and flutter */
+#define P_CONV                  (74)        /* convolution: IR slot 0-3, -1 = off (tile 0 keeps it) */
+#define P_NS                    (75)        /* neural noise suppression on calls (tile 0) */
+#define P_AWARE                 (76)        /* 0 off, 1 lower the music when you talk, 2 also hear the room */
+#define P_DUCK_DB               (77)        /*   6-30 dB */
+#define P_TALK_DB               (78)        /*   talk-through level, dB -20 ... +12 */
+#define P_SIDETONE              (79)        /* your own voice in the headphones on calls: 0 off, -40 ... -6 dB */
+#define P_SFX_DB                (80)        /* game sounds, dBFS -40 ... -6 */
+#define P_GAME                  (81)        /* GAME_*: start one (0 = leave), tile 0 */
+#define P_DSD_PCM               (82)        /* firmware 3.5: DSD converted to PCM (1) or native (0), kept in flash */
+/* internal, tile 0 -> tile 1 */
+#define P_NS_ROUTE              (90)        /* send the mic through tile 0's noise suppressor */
+#define P_CALL                  (91)        /* an app records the mic (USB input stream on) */
+#define P_SFX                   (92)        /* play game sound SFX_* */
+#define P_GAME_ON               (93)        /* a game runs: keep the amplifier awake */
+
+/* character modes */
+#define CHAR_OFF                (0)
+#define CHAR_TAPE               (1)
+#define CHAR_TUBE               (2)
+#define CHAR_VINYL              (3)
+
+/* games */
+#define GAME_NONE               (0)
+#define GAME_SNAKE              (1)
+#define GAME_TETRIS             (2)
+#define GAME_PONG               (3)
+#define GAME_RHYTHM             (4)
+#define GAME_COUNT              (4)
+#define GAME_MENU               (5)         /* the menu (T0_GAME only) */
+
+/* game sounds */
+#define SFX_NONE                (0)
+#define SFX_TICK                (1)         /* a move */
+#define SFX_TURN                (2)         /* a rotation / a turn */
+#define SFX_EAT                 (3)
+#define SFX_LINE                (4)         /* lines cleared */
+#define SFX_DROP                (5)
+#define SFX_BOUNCE              (6)
+#define SFX_POINT               (7)
+#define SFX_PERFECT             (8)
+#define SFX_GOOD                (9)
+#define SFX_MISS                (10)
+#define SFX_OVER                (11)
+#define SFX_START               (12)
+#define SFX_COUNT               (13)
 
 /* Test generator modes */
 #define GEN_OFF                 (0)
@@ -252,6 +344,8 @@
 #define EV_EQ_CURVE             (8)         /* d0-d2 = EQ gain at the ten display bands, int8 0.5 dB
                                                (d0 bits 0-7 = 31 Hz ...), on a preset change */
 
+#define EV_CONV_RELOAD          (9)         /* firmware 3.4: tile 1 needs the IR again (new rate) */
+
 #define EV_WORDS                (4)
 
 /* EV_STATUS d0 */
@@ -278,6 +372,11 @@
 #define ST_PERS_EQ              (1u << 20)  /* personal EQ in the chain */
 #define ST_MEASURING            (1u << 21)  /* self-measurement running */
 #define ST_CLIPPED              (1u << 22)  /* a sample hit full scale in the last second */
+#define ST_CONV                 (1u << 23)  /* firmware 3.4: convolution engine in the chain */
+#define ST_CHAR                 (1u << 24)  /*   tape / tube / vinyl */
+#define ST_DUCKED               (1u << 25)  /*   music lowered: you are talking */
+#define ST_NS                   (1u << 26)  /*   the mic goes through the noise suppressor */
+#define ST_DSD_PCM              (1u << 27)  /* firmware 3.5: DSD is being converted to PCM (ST_DOP is set too) */
 
 /* EV_FEEDBACK codes (shown on the LED) */
 #define FB_EQ                   (1)         /* n = preset number (0 = flat) */
@@ -291,6 +390,7 @@
 #define FB_PROFILE              (9)         /* n = 1 known headphone recalled, 0 new */
 #define FB_DISPLAY              (10)        /* n = 1 on, 0 off, 2 no display driver answers */
 #define FB_MEAS                 (11)        /* n = 1 started, 0 finished, 2 failed */
+#define FB_GAME                 (12)        /* n = 1 game menu, 0 left */
 
 /* ---------------------------------------------------------------- telemetry (get_telemetry) */
 #define T_FS                    (0)
@@ -313,7 +413,8 @@
 #define T_PEAK_L_CDB            (20)        /* peak since last read, 0.01 dBFS */
 #define T_PEAK_R_CDB            (21)
 #define T_CLIPS                 (22)
-#define T_BITS                  (23)        /* effective bits | dop << 8 */
+#define T_BITS                  (23)        /* effective bits | DAC decodes DoP << 8 | DoP converted to PCM << 9
+                                               | conversion setting << 10 (firmware 3.5) */
 #define T_PPM_C                 (24)        /* oscillator vs XMOS crystal, 0.01 ppm */
 #define T_SPL_CDB               (25)        /* A-weighted level now, 0.01 dB SPL (estimate) */
 #define T_DOSE_MPA2S            (26)
@@ -338,10 +439,21 @@
                                                | gate on << 18 | agc on << 19 | target -dBFS << 24 */
 #define T_MEAS                  (51)        /* state | progress % << 8 | result sequence << 16 */
 #define T_LEVELS                (52)        /* L RMS | R RMS << 16, 0.1 dBFS below full scale, last second */
-#define T_WORDS                 (53)
+/* firmware 3.4 */
+#define T_CHAR                  (53)        /* mode | drive << 8 | noise << 16 | wow << 24 */
+#define T_CONV                  (54)        /* conv.h CONV_ST_* | kind << 4 | partitions << 8 | load % << 16
+                                               | late blocks << 24 (saturates) */
+#define T_CONV_INFO             (55)        /* taps per path at the stream rate | tail RT60 in 10 ms << 16
+                                               (0 = no tail) | rate it was built for, kHz << 25 */
+#define T_CONV_NORM             (56)        /* int: the engine's level against the IR's own, 0.01 dB */
+#define T_AWARE                 (57)        /* mode | voice << 4 | ducked << 5 | call << 6 | ns route << 7
+                                               | duck dB << 8 | talk dB + 64 << 16 | sidetone dB (int8) << 24 */
+#define T_BEAT                  (58)        /* tempo in 0.1 BPM (0 = none) | confidence % << 16 | band << 24 */
+#define T_WORDS                 (59)
 
 /* bulk blocks (dac_if get_block, dev console DC_GET_BLOCK) */
 #define BLK_MEAS                (1)         /* self-measurement results, meas.h */
 #define BLK_PERS                (2)         /* personal EQ as stored (tile 0) */
+#define BLK_IR                  (3)         /* firmware 3.4: the impulse-response slots (ir_store.h) */
 
 #endif

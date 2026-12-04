@@ -414,6 +414,9 @@ int dsp_design_bank(dsp_bank_t *k, const dsp_cfg_t *c)
     if (k->lim)
         k->lim_init = adsp_limiter_peak_init(fs, 0.0f, 0.0005f, 0.150f);
     k->gen = c->gen;
+    char_design(&k->chr, c->chr, c->chr_drive, c->chr_noise, c->chr_wow, fs);
+    k->conv = c->conv;
+    k->mix = c->mix;
     return 1;
 }
 
