@@ -18,7 +18,8 @@
 //     follow (the amplifier waits up to 300 ms for the profile from tile 0)
 //   - the phone's volume, trim, balance and the DSP giveback in the DAC volume registers
 //     (dac_logic.c decides, this file writes)
-//   - DoP: the DAC's DSD decoder takes over when dsp.c sees DoP markers
+//   - DoP: the DAC's DSD decoder takes over when dsp.c sees DoP markers and DSD conversion is off
+//     (firmware 3.5: with it on, dsd2pcm.c makes PCM of it and the DAC stays in PCM mode)
 //   - idle power: headphone amp off after a stretch of digital silence, back on with audio
 //   - status, settings changes and the listening dose to tile 0 as events
 //   - rev 3.0: the headset on J2 (headset.c): 3-pole / 4-pole, the remote's keys to tile 0 as
@@ -722,6 +723,28 @@ void dac_ctrl_task(server interface dac_if i_dac)
                 break;
             }
 
+            case i_dac.conv_load(unsigned kind, unsigned paths, unsigned taps, unsigned fs_ir, int gain_cdb) -> unsigned send:
+                send = dl_conv_load(kind, paths, taps, fs_ir, gain_cdb);
+                break;
+
+            case i_dac.conv_data(unsigned w[n], unsigned n):
+            {
+                unsigned b[64];
+                unsigned k = (n > 64) ? 64 : n;
+                for (unsigned j = 0; j < k; j++)
+                    b[j] = w[j];
+                dl_conv_data(b, k);
+                break;
+            }
+
+            case i_dac.conv_done():
+                dl_conv_done();
+                break;
+
+            case i_dac.conv_off():
+                dl_conv_off();
+                break;
+
             case i_dac.set_band(unsigned idx, unsigned type, unsigned freq_hz, int gain_ddb, unsigned q_milli):
                 apply_changes(dl_set_band(idx, type, freq_hz, gain_ddb, q_milli));
                 break;
@@ -762,6 +785,12 @@ void dac_ctrl_task(server interface dac_if i_dac)
                 for (unsigned k = 0; k < 4; k++)
                     tb[DI_RMS_L + k] = lv[k];
                 tb[DI_FLAGS] = (int) last_status;
+                {
+                    unsigned bn[2];
+                    dsp_beat_now(bn);
+                    tb[DI_BEAT] = (int) bn[0];
+                    tb[DI_BEAT_AGO] = (int) bn[1];
+                }
                 for (unsigned k = 0; k < n && k < DISP_IN_WORDS; k++)
                     bd[k] = tb[k];
                 break;
@@ -904,13 +933,15 @@ void dac_ctrl_task(server interface dac_if i_dac)
                     if (dl_take_dose_event(d))
                         EV_PUSH4(EV_DOSE, d[0], d[1], 0, 0);
                 }
+                if (dl_take_conv_reload())
+                    EV_PUSH4(EV_CONV_RELOAD, 0, 0, 0, 0);
 
                 /* status for the LED: on change, and every second */
                 st = dl_status_flags();
                 if (plugged)                    st |= ST_PLUGGED;
                 if (playing)                    st |= ST_PLAYING;
                 if (fs > 48000)                 st |= ST_HIRES;
-                if (bs_get(BS_DOP))             st |= ST_DOP;
+                if (bs_get(BS_DOP) || (st & ST_DSD_PCM)) st |= ST_DOP;   /* DSD either way: magenta */
                 if (fs && (fs % 11025) == 0)    st |= ST_FAM441;
                 if (bs_get(BS_AMP_ON))          st |= ST_AMP_ON;
                 if (hs_state() == HS_MIC)       st |= ST_HEADSET;

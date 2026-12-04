@@ -1,7 +1,6 @@
 // MagSafe hi-fi DAC, firmware 3.2: profile and personal-EQ packing (see profile.h).
 #include <string.h>
 #include "board.h"
-#include "dsp.h"
 #include "profile.h"
 
 void profile_default(profile_t *p)
@@ -21,7 +20,7 @@ void profile_clamp(profile_t *p)
 {
     if (p->ohm > 0xFFFF) p->ohm = 0xFFFF;
     if (p->trim > TRIM_MAX_HALF_DB) p->trim = TRIM_MAX_HALF_DB;
-    if (p->eq >= DSP_N_EQ) p->eq = 0;
+    if (p->eq >= PROFILE_N_EQ) p->eq = 0;
     if (p->xfeed > 3) p->xfeed = 0;
     p->loud = p->loud ? 1 : 0;
     if (p->balance > 40) p->balance = 40;           /* +-20 dB */

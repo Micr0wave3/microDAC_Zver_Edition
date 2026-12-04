@@ -1,4 +1,4 @@
-// MagSafe hi-fi DAC, firmware 3.2: the DAC controller's decisions (tile 1). See dac_logic.h.
+// MagSafe hi-fi DAC, firmware 3.4: the DAC controller's decisions (tile 1). See dac_logic.h.
 //
 // Gain staging. The phone's volume is applied by the CS43131 (0.5 dB steps, after the DSP), so
 // the USB stream reaches the DAC untouched at any volume: DoP works at any volume, and the DSP
@@ -29,6 +29,13 @@
 //
 // Upsampling. The setting, DoP (always at the stream rate), the self-measurement and the
 // upsampler's own load guard decide the ratio; dsp_ups.c restarts the hub's I2S side on a change.
+//
+// Firmware 3.4. Character (tape / tube / vinyl) joins the bank up to CHAR_MAX_FS. The convolution
+// engine joins it once it's built for the stream rate: a room IR takes the crossfeed's place,
+// and the engine's level against the IR's own is given back like the EQ's pre-gain (a negative
+// giveback, when the engine had to raise a quiet IR, turns the DAC down by as much). Tile 0 owns
+// the IR in flash and sends it again when the rate changes (EV_CONV_RELOAD). Conversation
+// awareness, the call sidetone and the game sounds are runtime settings of the stereo core.
 #include <string.h>
 #include <math.h>
 #include "board.h"
@@ -36,6 +43,7 @@
 #include "dsp.h"
 #include "dsp_ups.h"
 #include "meas.h"
+#include "conv.h"
 #include "dac_logic.h"
 
 #define REG_MAX                 (0xFE)      /* -127 dB */
@@ -90,6 +98,13 @@ static int          s_curve_due = 0;
 static int          s_meas_run = 0, s_meas_mic = -1, s_meas_gen = 0;
 static meas_out_t   s_mo;
 static unsigned     s_clips_last = 0, s_clip_ms = 0;
+/* firmware 3.4 */
+static int          s_chr = CHAR_OFF, s_chr_drive = CHAR_DRIVE_DEFAULT, s_chr_noise = CHAR_NOISE_DEFAULT;
+static int          s_chr_wow = CHAR_WOW_DEFAULT;
+static int          s_conv_pend = 0, s_conv_reload = 0, s_conv_ready = 0;
+static int          s_aware = AWARE_DEFAULT, s_duck_db = DUCK_DB_DEFAULT, s_talk_db = TALK_DB_DEFAULT;
+static int          s_sidetone = SIDETONE_DEFAULT, s_call = 0, s_ns_route = 0;
+static int          s_sfx_db = SFX_DB_DEFAULT, s_game_on = 0;
 
 /* ---------------------------------------------------------------- helpers */
 static unsigned sens_dbv(void)
@@ -154,8 +169,8 @@ static void user_atten(unsigned u[2])
 static int giveback_half(int giveback_cdb, int loud)
 {
     float db = (float) giveback_cdb / 100.0f + (loud ? s_loud_db : 0.0f);
-    int h = (int)(db * 2.0f + 0.5f);
-    return (h < 0) ? 0 : h;
+    /* negative only when the convolution engine raised a quiet IR: the DAC turns down instead */
+    return (int) floorf(db * 2.0f + 0.5f);
 }
 
 static void compute_regs(void)
@@ -231,8 +246,24 @@ static void build_cfg(dsp_cfg_t *c, int with_lim)
     c->agc = (P.flags & PF_AGC) ? 1 : 0;
     c->lim = with_lim;
     c->gen = (int) s_gen_mode;
+    if (s_chr != CHAR_OFF && s_fs <= CHAR_MAX_FS)
+    {
+        c->chr = s_chr;
+        c->chr_drive = s_chr_drive;
+        c->chr_noise = s_chr_noise;
+        c->chr_wow = s_chr_wow;
+    }
+    /* the mix stage: awareness with a headset mic, the sidetone on a call, a game's sounds */
+    c->mix = (s_mic_line && (s_aware || (s_call && s_sidetone < 0))) || s_game_on;
+    if (conv_ready_for(s_fs))
+    {
+        c->conv = 1;
+        if (conv_kind() != CONV_KIND_EQ2)
+            c->xfeed = 0;                       /* a measured room instead of the simulated one */
+    }
     c->giveback_db = -c->pre_db + (c->comp ? COMP_MAKEUP_DB : 0.0f)
-                   + ((c->xfeed == 3 && s_fs <= BINAURAL_MAX_FS) ? 3.0f : 0.0f);
+                   + ((c->xfeed == 3 && s_fs <= BINAURAL_MAX_FS) ? 3.0f : 0.0f)
+                   - (c->conv ? (float) conv_norm_cdb() / 100.0f : 0.0f);
     c->bypass = s_dsp_off || (s_overload_fs != 0 && s_overload_fs == s_fs);
 }
 
@@ -332,6 +363,11 @@ static unsigned refresh(void)
     return m | CH_DSP;
 }
 
+static void aware_send(void)
+{
+    dsp_set_aware(s_aware, s_duck_db, s_talk_db, s_sidetone, s_call);
+}
+
 /* ---------------------------------------------------------------- inputs */
 void dl_init(void)
 {
@@ -340,6 +376,8 @@ void dl_init(void)
     pers_default(&PE);
     meas_init();
     dsp_set_mic_opts(s_mic_hpf, s_mic_gate, s_mic_agc, s_mic_target);
+    aware_send();
+    dsp_set_sfx_level(s_sfx_db);
     memset(s_regs, 0, sizeof s_regs);
     s_regs[DL_VOL_A] = s_regs[DL_VOL_B] = s_regs[DL_DSD_A] = s_regs[DL_DSD_B] = P.trim;
     s_regs[DL_FILT] = 0xFF;                     /* force the first write */
@@ -355,7 +393,50 @@ void dl_set_fs(unsigned fs)
         s_overload_fs = 0;
         s_over_ticks = 0;
         s_dsp_pending = 1;
+        /* the IR is built for one rate: a new one needs it from tile 0 again (not for a pause) */
+        if (fs && (conv_rate(fs) || s_conv_pend))
+        {
+            s_conv_reload = 1;
+            s_conv_pend = 0;
+        }
     }
+}
+
+/* ---------------------------------------------------------------- firmware 3.4: the IR */
+unsigned dl_conv_load(unsigned kind, unsigned paths, unsigned taps, unsigned fs_ir, int gain_cdb)
+{
+    if (s_fs == 0)
+    {
+        conv_unload();
+        s_conv_pend = 1;                        /* built once a stream gives it a rate */
+        return 0;
+    }
+    s_conv_pend = 0;
+    return conv_load_begin(kind, paths, taps, fs_ir, s_fs, gain_cdb);
+}
+
+void dl_conv_data(unsigned w[], unsigned n)
+{
+    conv_load_data(w, n);
+}
+
+void dl_conv_done(void)
+{
+    conv_load_end();
+}
+
+void dl_conv_off(void)
+{
+    conv_unload();
+    s_conv_pend = 0;
+    s_conv_reload = 0;
+}
+
+int dl_take_conv_reload(void)
+{
+    int r = s_conv_reload;
+    s_conv_reload = 0;
+    return r;
 }
 
 unsigned dl_host_volume(unsigned l_half, unsigned r_half, unsigned mute)
@@ -521,6 +602,7 @@ unsigned dl_set_param(unsigned key, int v, unsigned fb[2])
         case P_HPF:             s_hpf = v ? 1 : 0; prof = 0; break;
         case P_DSP_OFF:         s_dsp_off = v ? 1 : 0; prof = 0; break;
         case P_UPSAMPLE:        ups_set_enable(v); return 0;
+        case P_DSD_PCM:         dsp_set_dsd_pcm(v); return 0;
         case P_MIC_HPF:         s_mic_hpf = v ? 1 : 0; dsp_set_mic_opts(s_mic_hpf, s_mic_gate, s_mic_agc, s_mic_target); return 0;
         case P_MIC_GATE:        s_mic_gate = v ? 1 : 0; dsp_set_mic_opts(s_mic_hpf, s_mic_gate, s_mic_agc, s_mic_target); return 0;
         case P_MIC_AGC:         s_mic_agc = v ? 1 : 0; dsp_set_mic_opts(s_mic_hpf, s_mic_gate, s_mic_agc, s_mic_target); return 0;
@@ -528,6 +610,21 @@ unsigned dl_set_param(unsigned key, int v, unsigned fb[2])
                                 dsp_set_mic_opts(s_mic_hpf, s_mic_gate, s_mic_agc, s_mic_target); return 0;
         case P_PERS:            PE.on = v ? 1 : 0; prof = 0; break;
         case P_GEN_TRIGGER:     dsp_gen_trigger(); return 0;
+        /* firmware 3.4: global (tile 0 keeps them) */
+        case P_CHAR:            s_chr = clampu(v, CHAR_OFF, CHAR_VINYL); prof = 0; break;
+        case P_CHAR_DRIVE:      s_chr_drive = clampu(v, 0, 100); prof = 0; break;
+        case P_CHAR_NOISE:      s_chr_noise = clampu(v, 0, 100); prof = 0; break;
+        case P_CHAR_WOW:        s_chr_wow = clampu(v, 0, 100); prof = 0; break;
+        case P_AWARE:           s_aware = clampu(v, 0, 2); aware_send(); s_dsp_pending = 1; return 0;
+        case P_DUCK_DB:         s_duck_db = clampu(v, 6, 30); aware_send(); return 0;
+        case P_TALK_DB:         s_talk_db = (v > 12) ? 12 : (v < -20) ? -20 : v; aware_send(); return 0;
+        case P_SIDETONE:        s_sidetone = (v >= 0) ? 0 : (v < -40) ? -40 : (v > -6) ? -6 : v; aware_send();
+                                s_dsp_pending = 1; return 0;
+        case P_CALL:            s_call = v ? 1 : 0; aware_send(); s_dsp_pending = 1; return 0;
+        case P_NS_ROUTE:        s_ns_route = v ? 1 : 0; dsp_set_ns_route(s_ns_route); return 0;
+        case P_SFX_DB:          s_sfx_db = (v > -6) ? -6 : (v < -40) ? -40 : v; dsp_set_sfx_level(s_sfx_db); return 0;
+        case P_SFX:             dsp_sfx((unsigned) v); return 0;
+        case P_GAME_ON:         s_game_on = v ? 1 : 0; dsp_set_beat(s_game_on); s_dsp_pending = 1; return 0;
         default:
             return 0;
     }
@@ -584,6 +681,8 @@ unsigned dl_set_pers(const unsigned w[PERS_WORDS])
 
 void dl_set_headset(int mic_line)
 {
+    if ((mic_line ? 1 : 0) != s_mic_line)
+        s_dsp_pending = 1;                      /* the mix stage may come or go */
     s_mic_line = mic_line ? 1 : 0;
 }
 
@@ -611,7 +710,7 @@ int dl_mic_gain_override(void)
 
 int dl_generator_on(void)
 {
-    return s_gen_mode != GEN_OFF || s_meas_run;
+    return s_gen_mode != GEN_OFF || s_meas_run || s_game_on;
 }
 
 unsigned dl_block(unsigned id, unsigned d[], unsigned n)
@@ -729,6 +828,13 @@ unsigned dl_tick(unsigned ms, int playing, unsigned fb[2])
             m |= CH_VOL;
     }
 
+    /* the convolution engine came ready (or dropped out: overload, a new load) */
+    if (conv_ready_for(s_fs) != s_conv_ready)
+    {
+        s_conv_ready = conv_ready_for(s_fs);
+        s_dsp_pending = 1;
+    }
+
     if (s_dsp_pending || dsp_needs_design() || !dsp_busy())
         update_dsp(ms);
 
@@ -776,8 +882,13 @@ unsigned dl_status_flags(void)
     if (s_cfg.pers && dsp_processing()) st |= ST_PERS_EQ;
     if (s_meas_run) st |= ST_MEASURING;
     if (s_clip_ms) st |= ST_CLIPPED;
+    if (s_cfg.conv && dsp_processing()) st |= ST_CONV;
+    if (s_cfg.chr && dsp_processing()) st |= ST_CHAR;
+    if (dsp_aware_word() & AW_DUCKED) st |= ST_DUCKED;
+    if (s_ns_route) st |= ST_NS;
+    if (dsp_dsd_pcm()) st |= ST_DSD_PCM;
     wants = s_cfg.nb || s_cfg.pre_db < -0.005f || s_cfg.pers || s_cfg.loud || s_cfg.mono || s_cfg.xfeed || s_cfg.comp
-         || s_cfg.agc || s_cfg.lim || s_cfg.gen;
+         || s_cfg.agc || s_cfg.lim || s_cfg.gen || s_chr || conv_state() == CONV_ST_READY;
     if (wants && (s_cfg.bypass || s_fs > DSP_MAX_FS) && !dsp_dop_active())
         st |= ST_DSP_BYPASS;
     return st;
@@ -840,7 +951,8 @@ void dl_telemetry(unsigned t[T_WORDS])
     t[T_PEAK_L_CDB] = cdb_u(s_st.peak_cdb[0]);
     t[T_PEAK_R_CDB] = cdb_u(s_st.peak_cdb[1]);
     t[T_CLIPS] = s_st.clips;
-    t[T_BITS] = s_st.bits | ((unsigned) dsp_dop_active() << 8);
+    t[T_BITS] = s_st.bits | ((unsigned) dsp_dop_active() << 8) | ((unsigned) dsp_dsd_pcm() << 9)
+              | ((unsigned) dsp_dsd_pcm_setting() << 10);
     t[T_PPM_C] = cdb_u(s_st.ppm_c);
     t[T_SPL_CDB] = cdb_u(s_st.spl_cdb);
     t[T_DOSE_MPA2S] = (unsigned)((d > 0.0f ? d : 0.0f) * 1000.0f);
@@ -865,4 +977,13 @@ void dl_telemetry(unsigned t[T_WORDS])
         unsigned b = (s_st.rms_ddb[1] <= -1000) ? 0xFFFF : (unsigned)(-s_st.rms_ddb[1]);
         t[T_LEVELS] = (a & 0xFFFF) | ((b & 0xFFFF) << 16);
     }
+    t[T_CHAR] = (unsigned) s_chr | ((unsigned) s_chr_drive << 8) | ((unsigned) s_chr_noise << 16)
+              | ((unsigned) s_chr_wow << 24);
+    t[T_CONV] = conv_status_word();
+    t[T_CONV_INFO] = conv_info_word();
+    t[T_CONV_NORM] = (unsigned) conv_norm_cdb();
+    t[T_AWARE] = (unsigned) s_aware | (dsp_aware_word() & (AW_VOICE | AW_DUCKED)) | ((unsigned) s_call << 6)
+               | ((unsigned) s_ns_route << 7) | ((unsigned) s_duck_db << 8) | ((unsigned)(s_talk_db + 64) << 16)
+               | (((unsigned) s_sidetone & 0xFF) << 24);
+    t[T_BEAT] = dsp_beat_word();
 }

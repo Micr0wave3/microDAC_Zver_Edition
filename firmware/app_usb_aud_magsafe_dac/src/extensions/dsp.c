@@ -1,4 +1,4 @@
-// MagSafe hi-fi DAC, firmware 3.2: the audio threads on tile 1 (see dsp.h for the picture).
+// MagSafe hi-fi DAC, firmware 3.4: the audio threads on tile 1 (see dsp.h for the picture).
 //
 // lib_xua calls UserBufferManagement() once per stream frame from the audio hub (I2S) thread.
 // The hub does only cheap things itself: silence and DoP detection, the bit-depth and oscillator
@@ -14,14 +14,21 @@
 // Bank changes: the controller designs a new bank into the one not in use and asks for it. The
 // hub fades out over 256 frames, switches the cores to the new bank (they clear their filter
 // state when they see the change), outputs silence for 4 frames while the pipeline flushes, and
-// fades back in. With DoP the hub always passes the raw samples, untouched (and while upsampling
-// is still on, silence until the hub has restarted at the stream rate).
+// fades back in. With DoP and DSD conversion off the hub passes the raw samples, untouched (and
+// while upsampling is still on, silence until the hub has restarted at the stream rate). With DSD
+// conversion on (firmware 3.5, dsd2pcm.h) each EQ core turns its DoP words into PCM first, and
+// DSD then takes the same path as PCM: the DAC stays in PCM mode.
 #include <string.h>
 #include <math.h>
 #include "board.h"
 #include "profile.h"
 #include "dsp_internal.h"
 #include "dsp_ups.h"
+#include "conv.h"
+#include "aware.h"
+#include "sfx.h"
+#include "beat.h"
+#include "dsd2pcm.h"
 
 #if XSCOPE_PROBES && defined(__xcore__)
 #include <xscope.h>
@@ -63,6 +70,11 @@ volatile int            g_display_on = 0;
 /* hub -> controller */
 static volatile unsigned s_silent = 0;
 static volatile int      s_dop = 0;             /* DoP markers in the stream */
+static volatile int      s_dsd_conv = 0;        /* firmware 3.5: the EQ cores turn the DoP into PCM */
+static volatile int      g_dsd_pcm = DSD_PCM_DEFAULT;   /* the setting */
+
+/* DoP the DAC must decode itself (conversion off) */
+static inline int dop_raw(void) { return s_dop && !s_dsd_conv; }
 static volatile unsigned s_bits = 0;
 static volatile int      s_ppm_c = 0;
 static volatile int      s_fade = 0;
@@ -162,6 +174,21 @@ static volatile int      g_mic_hpf = MIC_HPF_DEFAULT, g_mic_gate = MIC_GATE_DEFA
 static volatile float    g_mic_target_e = 0.005f;        /* -20 dBFS (sine-referenced) as energy */
 static volatile int      s_mic_gain_ddb = 0, s_mic_gate_closed = 0;
 
+/* firmware 3.4: the mic through tile 0's noise suppressor, conversation awareness, the call
+ * sidetone (all from the left EQ core's high-passed mic), game sounds, the beat tracker */
+static chanend_t         s_c_ns;
+static volatile int      s_ns_reg = 0, g_ns_route = 0;
+static volatile int      g_aw_mode = AWARE_DEFAULT, g_aw_call = 0;
+static volatile float    g_aw_duck = 0.178f, g_aw_talk = 1.0f, g_aw_side = 0.063f;
+static volatile int      s_aw_voice = 0, s_aw_ducked = 0;
+static volatile float    g_music_e = 0.0f;
+static volatile unsigned g_sfx_req = 0, g_sfx_lvl_seq = 0;
+static volatile int      g_sfx_id = 0;
+static volatile float    g_sfx_db = (float) SFX_DB_DEFAULT;
+static volatile int      g_beat_on = 0;
+static volatile unsigned s_beat_period = 0, s_beat_conf = 0, s_beat_seen = 0;
+static volatile uint32_t s_beat_t = 0;
+
 typedef struct {
     unsigned fs;
     float    hb[5], h1, h2, dc;
@@ -197,7 +224,9 @@ static void mic_init(mic_t *m, unsigned fs)
     m->a_agc_up = 1.0f - expf(-(float) MIC_CTL / (2.0f * f));
 }
 
-static uint32_t mic_process(mic_t *m, int32_t raw)
+/* ns: swap the high-passed sample for tile 0's cleaned one (ns.h); mon: the high-passed sample
+ * for the awareness detector and the sidetone */
+static uint32_t mic_process(mic_t *m, int32_t raw, int ns, float *mon)
 {
     float x = (float) raw * Q31F, y, o, a;
     if (m->fs > 192000 || !g_mic_hpf)
@@ -210,6 +239,14 @@ static uint32_t mic_process(mic_t *m, int32_t raw)
         y = m->hb[0] * x + m->h1;
         m->h1 = m->hb[1] * x - m->hb[3] * y + m->h2;
         m->h2 = m->hb[2] * x - m->hb[4] * y;
+    }
+    if (mon)
+        *mon = y;
+    if (ns)
+    {
+        float c = (y > 0.99999f) ? 0.99999f : (y < -0.99999f) ? -0.99999f : y;
+        s_chan_out_word(s_c_ns, (uint32_t)(int32_t)(c * 2147483648.0f));
+        y = (float)(int32_t) s_chan_in_word(s_c_ns) * Q31F;
     }
     if (m->fs <= 192000)
     {
@@ -238,7 +275,7 @@ static uint32_t mic_process(mic_t *m, int32_t raw)
                 m->hold = m->hold_n;
             else
                 m->hold = (m->hold > MIC_CTL) ? m->hold - MIC_CTL : 0;
-            m->g_gate_t = (!g_mic_gate || m->hold) ? 1.0f : GATE_FLOOR;
+            m->g_gate_t = (!g_mic_gate || m->hold || ns) ? 1.0f : GATE_FLOOR;
             if (g_mic_agc)
             {
                 float gd;
@@ -288,6 +325,65 @@ void dsp_set_mic_opts(int hpf, int gate, int agc, int target_dbfs)
 
 int dsp_mic_gain_ddb(void)      { return s_mic_gain_ddb; }
 int dsp_mic_gate_closed(void)   { return s_mic_gate_closed; }
+
+/* ---------------------------------------------------------------- firmware 3.4 settings */
+static float db_lin(float db) { return powf(10.0f, db / 20.0f); }
+
+void dsp_ns_register(chanend_t to_ns)
+{
+    s_c_ns = to_ns;
+    s_ns_reg = 1;
+}
+
+void dsp_set_ns_route(int on)
+{
+    g_ns_route = on ? 1 : 0;
+}
+
+void dsp_set_aware(int mode, int duck_db, int talk_db, int sidetone_db, int call)
+{
+    g_aw_duck = db_lin(-(float) duck_db);
+    g_aw_talk = db_lin((float) talk_db);
+    g_aw_side = (sidetone_db < 0) ? db_lin((float) sidetone_db) : 0.0f;
+    g_aw_call = call ? 1 : 0;
+    g_aw_mode = mode;
+}
+
+void dsp_set_sfx_level(int dbfs)
+{
+    g_sfx_db = (float) dbfs;
+    g_sfx_lvl_seq = g_sfx_lvl_seq + 1;
+}
+
+void dsp_sfx(unsigned id)
+{
+    g_sfx_id = (int) id;
+    g_sfx_req = g_sfx_req + 1;
+}
+
+void dsp_set_beat(int on)
+{
+    g_beat_on = on ? 1 : 0;
+}
+
+unsigned dsp_aware_word(void)
+{
+    return (s_aw_voice ? AW_VOICE : 0u) | (s_aw_ducked ? AW_DUCKED : 0u);
+}
+
+unsigned dsp_beat_word(void)
+{
+    unsigned p = s_beat_period;
+    unsigned bpm10 = p ? (600000u + p / 2) / p : 0;
+    return (bpm10 & 0xFFFF) | ((s_beat_conf & 0xFF) << 16);
+}
+
+void dsp_beat_now(unsigned b[2])
+{
+    uint32_t ago = (get_reference_time() - s_beat_t) / 100000u;
+    b[0] = (s_beat_period & 0xFFFF) | ((s_beat_conf & 0xFF) << 16);
+    b[1] = (s_beat_period && s_beat_seen) ? ((ago > 0xFFFF) ? 0xFFFF : ago) : 0xFFFF;
+}
 
 /* ---------------------------------------------------------------- hub (audio thread) */
 static chanend_t s_c_l, s_c_r, s_c_ret;
@@ -365,6 +461,7 @@ void UserBufferManagementInit(unsigned sampFreq)
     h_flush = 0;
     h_dop_good = h_dop_bad = 0;
     s_dop = 0;
+    s_dsd_conv = 0;
     h_bits_acc = 0;
     h_frames = 0;
     h_t_valid = 0;
@@ -434,6 +531,18 @@ void UserBufferManagement(unsigned sampsFromUsbToAudio[], unsigned sampsFromAudi
         s_silent = 0;
     detect_dop(l, r);
     meters(l, r);
+    {
+        /* DSD to PCM: silence while the cores' filters fill (and the DAC leaves DSD mode), then
+         * the usual fade in */
+        int conv = s_dop && g_dsd_pcm && g_dsp_fs <= DSD_PCM_MAX_FS;
+        if (conv != s_dsd_conv)
+        {
+            s_dsd_conv = conv;
+            h_gain = 0;
+            h_flush = DSD_FLUSH_FRAMES;
+            s_fade = 2;
+        }
+    }
 
     if (s_registered)
     {
@@ -450,7 +559,7 @@ void UserBufferManagement(unsigned sampsFromUsbToAudio[], unsigned sampsFromAudi
     }
 #if MIC_IN
     else
-        pm = mic_process(&h_mic, (int32_t) mic);
+        pm = mic_process(&h_mic, (int32_t) mic, 0, 0);
 #endif
 
     /* bank changes: fade out, switch, flush, fade in */
@@ -490,15 +599,15 @@ void UserBufferManagement(unsigned sampsFromUsbToAudio[], unsigned sampsFromAudi
     }
 
     cur = g_dsp_cur;
-    if (s_dop)
+    if (dop_raw())
     {
         ol = ups ? 0 : (int32_t) l;             /* DoP: never touch a bit (or silence until the */
         or_ = ups ? 0 : (int32_t) r;            /* hub runs at the stream rate again) */
     }
     else
     {
-        ol = (cur >= 0) ? pl : (int32_t) l;
-        or_ = (cur >= 0) ? pr : (int32_t) r;
+        ol = (cur >= 0 || s_dsd_conv) ? pl : (int32_t) l;
+        or_ = (cur >= 0 || s_dsd_conv) ? pr : (int32_t) r;
         if (s_fade)
         {
             ol = mulq30(ol, h_gain);
@@ -542,6 +651,8 @@ static int loud_fetch(q2_30 lo[8], left_shift_t *lo_sh, q2_30 hi[8], left_shift_
     return 1;
 }
 
+static char_state_t s_chr_st[2];            /* tape / tube / vinyl, one per EQ core */
+
 void dsp_eq_task(chanend_t c_in, chanend_t c_out, unsigned ch)
 {
     int32_t y = 0;
@@ -553,14 +664,19 @@ void dsp_eq_task(chanend_t c_in, chanend_t c_out, unsigned ch)
     biquad_slew_t sl[2];
     unsigned seen = 0xFFFFFFFFu, div = 0;
     int32_t *p0[1], *p1[1];
+    dsd2pcm_t dsd;
+    int dsd_on = 0;
 #if MIC_IN
     static mic_t mic;
-    uint32_t mo = 0;
+    static aware_t aw;
+    uint32_t mo = 0, mq = 0;
 #endif
 
     p0[0] = ls[0];
     p1[0] = ls[1];
     ch = ch ? 1 : 0;
+    dsd2pcm_init();
+    dsd2pcm_reset(&dsd);
     memset(st, 0, sizeof st);
     memset(ls, 0, sizeof ls);
     adsp_design_biquad_bypass(t_lo);
@@ -588,23 +704,50 @@ void dsp_eq_task(chanend_t c_in, chanend_t c_out, unsigned ch)
         s_chan_out_word(c_out, (uint32_t) y);
 #if MIC_IN
         if (ch == 0)
+        {
             s_chan_out_word(c_out, mo);
+            s_chan_out_word(c_out, mq);         /* the high-passed mic, for the stereo core's mix */
+        }
 #endif
         t0 = get_reference_time();
 #if MIC_IN
         if (ch == 0)
         {
-            if (mic.fs != g_dsp_fs)
-                mic_init(&mic, g_dsp_fs);
-            mo = mic_process(&mic, (int32_t) m);
+            float mon = 0.0f;
+            unsigned fs = g_dsp_fs;
+            int ns = g_ns_route && s_ns_reg && (fs == 44100 || fs == 48000);
+            if (mic.fs != fs)
+            {
+                mic_init(&mic, fs);
+                aware_init(&aw, (float) fs);
+            }
+            mo = mic_process(&mic, (int32_t) m, ns, &mon);
+            if (g_aw_mode && fs <= 96000)
+                s_aw_voice = aware_push(&aw, mon, g_music_e);
+            else
+                s_aw_voice = 0;
+            {
+                float c = (mon > 0.99999f) ? 0.99999f : (mon < -0.99999f) ? -0.99999f : mon;
+                mq = (uint32_t)(int32_t)(c * 2147483648.0f);
+            }
         }
 #endif
+        if (s_dsd_conv)
+        {
+            if (!dsd_on)
+                dsd2pcm_reset(&dsd);
+            dsd_on = 1;
+            x = dsd2pcm_word(&dsd, (uint32_t) x);  /* DoP word -> PCM, Q31 */
+        }
+        else
+            dsd_on = 0;
         b = g_dsp_bank_sel;
         if (b != my)
         {
             my = b;
             memset(st, 0, sizeof st);
             memset(ls, 0, sizeof ls);
+            char_reset(&s_chr_st[ch], ch);
             seen = 0xFFFFFFFFu;
             if (b >= 0 && loud_fetch(t_lo, &t_lo_sh, t_hi, &t_hi_sh, &seen))
             {
@@ -615,6 +758,8 @@ void dsp_eq_task(chanend_t c_in, chanend_t c_out, unsigned ch)
         if (b < 0)
         {
             y = x;                              /* pass through, Q31 */
+            if (dsd_on)
+                note_ticks(ch, t0);
             continue;
         }
         k = &g_dsp_bank[b];
@@ -638,6 +783,8 @@ void dsp_eq_task(chanend_t c_in, chanend_t c_out, unsigned ch)
             v = adsp_biquad(v, sl[0].active_coeffs, ls[0], sl[0].lsh);
             v = adsp_biquad(v, sl[1].active_coeffs, ls[1], sl[1].lsh);
         }
+        if (k->chr.mode)
+            v = f2q27(char_process(&s_chr_st[ch], &k->chr, (float) v * Q27F, ch));
         y = v;
         note_ticks(ch, t0);
     }
@@ -926,6 +1073,11 @@ void dsp_stereo_task(chanend_t c_l, chanend_t c_r, chanend_t c_out)
     limiter_t agc, lim;
     gen_t gen;
     meter_t mt;
+    char_stereo_t chs = {0};
+    static sfx_t sfx;
+    static aware_music_t amu;
+    float gduck = 1.0f, a_dn = 0.0f, a_up = 0.0f;
+    unsigned sfx_seen = 0, sfx_lvl_seen = 0xFFFFFFFFu, mix_div = 0;
 
     for (int i = 0; i <= (1 << SIN_BITS); i++)
         s_sin[i] = (int32_t)(sinf(6.2831853f * (float) i / (float)(1 << SIN_BITS)) * 1073741823.0f);
@@ -944,6 +1096,9 @@ void dsp_stereo_task(chanend_t c_l, chanend_t c_r, chanend_t c_out)
         int32_t l = (int32_t) s_chan_in_word(c_l);
 #if MIC_IN
         uint32_t mic = s_chan_in_word(c_l);
+        int32_t mon = (int32_t) s_chan_in_word(c_l);
+#else
+        int32_t mon = 0;
 #endif
         int32_t r = (int32_t) s_chan_in_word(c_r);
         uint32_t t0;
@@ -958,9 +1113,17 @@ void dsp_stereo_task(chanend_t c_l, chanend_t c_r, chanend_t c_out)
         t0 = get_reference_time();
         if (mt.fs != g_dsp_fs)
         {
+            float f;
             mt.fs = g_dsp_fs;
             mt.len = mt.fs ? mt.fs / 200 : 240;
             if (mt.len < 1) mt.len = 1;
+            f = (float)(mt.fs ? mt.fs : 48000);
+            sfx_init(&sfx, f);
+            sfx_lvl_seen = 0xFFFFFFFFu;
+            aware_music_init(&amu, f);
+            a_dn = 1.0f - expf(-1.0f / (0.030f * f));     /* ducking: down in 30 ms */
+            a_up = 1.0f - expf(-1.0f / (0.600f * f));     /*          back in 600 ms */
+            gduck = 1.0f;
         }
         b = g_dsp_bank_sel;
         if (b != my)
@@ -979,6 +1142,9 @@ void dsp_stereo_task(chanend_t c_l, chanend_t c_r, chanend_t c_out)
                 gen.sweep_hz = 20.0f;
                 if (g_dsp_bank[b].bin)
                     room_reset(&s_room, &g_dsp_bank[b]);
+                if (g_dsp_bank[b].conv)
+                    conv_restart();
+                chs.lp = 0;
             }
             s_bin_on = (b >= 0) && g_dsp_bank[b].bin;
             s_gain_lim = s_gain_agc = s_gain_comp = INT32_MAX;
@@ -1002,6 +1168,8 @@ void dsp_stereo_task(chanend_t c_l, chanend_t c_r, chanend_t c_out)
             int32_t m = (int32_t)(((int64_t) l + r) >> 1);
             l = r = m;
         }
+        if (k->chr.mode == CHAR_VINYL)
+            char_stereo(&chs, &k->chr, &l, &r);     /* the cartridge: crosstalk, narrower bass */
 
         if (k->xfeed == 1)
         {
@@ -1047,6 +1215,60 @@ void dsp_stereo_task(chanend_t c_l, chanend_t c_r, chanend_t c_out)
             if (k->bin)
                 room_frame(&s_room, k, x[0], x[1], &l, &r);
         }
+
+        if (k->conv)
+            conv_frame(&l, &r);                 /* headphone correction or measured room (conv.c) */
+
+        if (k->mix)
+        {
+            /* the mix: music down while you talk (and the room in, mode 2), your voice on calls,
+             * game sounds */
+            float fl = (float) l * Q27F, fr = (float) r * Q27F, mv = (float) mon * Q31F;
+            float tgt = (s_aw_voice && g_aw_mode) ? g_aw_duck : 1.0f, duck = g_aw_duck;
+            gduck += ((tgt < gduck) ? a_dn : a_up) * (tgt - gduck);
+            fl *= gduck;
+            fr *= gduck;
+            if (mt.fs <= 96000)
+            {
+                float e = aware_music_push(&amu, fl + fr);
+                if ((++mix_div & 31) == 0)
+                {
+                    g_music_e = e;
+                    s_aw_ducked = gduck < 0.9f;
+                }
+            }
+            if (g_aw_mode == 2 && duck < 0.99f)
+            {
+                float tt = (1.0f - gduck) / (1.0f - duck) * g_aw_talk;
+                fl += mv * tt;
+                fr += mv * tt;
+            }
+            if (g_aw_call && g_aw_side > 0.0f)
+            {
+                fl += mv * g_aw_side;
+                fr += mv * g_aw_side;
+            }
+            if (g_sfx_lvl_seq != sfx_lvl_seen)
+            {
+                sfx_lvl_seen = g_sfx_lvl_seq;
+                sfx_set_level(&sfx, g_sfx_db);
+            }
+            if (g_sfx_req != sfx_seen)
+            {
+                sfx_seen = g_sfx_req;
+                sfx_start(&sfx, g_sfx_id);
+            }
+            if (sfx_active(&sfx))
+            {
+                float v = sfx_next(&sfx);
+                fl += v;
+                fr += v;
+            }
+            l = f2q27(fl);
+            r = f2q27(fr);
+        }
+        else if (s_aw_ducked)
+            s_aw_ducked = 0;
 
         if (k->comp)
         {
@@ -1205,6 +1427,9 @@ void dsp_analysis_task(void)
     /* self-measurement capture */
     int cap_on = 0;
     unsigned cap_seq = 0, cap_rd = 0, cap_n = 0, cap_want = 0;
+    /* firmware 3.4: the beat tracker, on the same averaged-down stream as the octave bands */
+    static beat_t bt;
+    int bt_was = 0;
 
     memset(aws, 0, sizeof aws);
     memset(obs, 0, sizeof obs);
@@ -1216,6 +1441,7 @@ void dsp_analysis_task(void)
         unsigned w = g_ring_w, todo, t0;
         int disp = g_display_on;
         int spec = g_spectrum_on || disp;
+        int beat = g_beat_on;
 
         /* self-measurement: copy fresh mic samples, then fit */
         if (s_meas_req != s_meas_done)
@@ -1261,6 +1487,7 @@ void dsp_analysis_task(void)
                 dgain = 1.0f / (float) dec;
                 dlen = fsd / DSP_DISPLAY_HZ;
                 nbands = 0;
+                beat_init(&bt, (float) fsd);
                 for (int i = 0; i < DSP_N_OCTAVES; i++)
                     if (s_oct_fc[i] < 0.4f * (float) fsd)    /* 16 kHz still fits at 44.1 kHz */
                     {
@@ -1294,13 +1521,20 @@ void dsp_analysis_task(void)
         todo = w - rd;
         if (todo > 2048)
             todo = 2048;
+        if (beat && !bt_was)
+        {
+            beat_init(&bt, (float)(fs / dec));  /* a fresh start for each game */
+            s_beat_period = s_beat_conf = 0;
+            s_beat_seen = 0;
+        }
+        bt_was = beat;
         t0 = get_reference_time();
         for (unsigned i = 0; i < todo; i++)
         {
             float x = (float) g_ring[(rd + i) & RING_MASK] * (1.0f / 2147483648.0f);
             float y = bq_f(aw[2], aws[2], bq_f(aw[1], aws[1], bq_f(aw[0], aws[0], x)));
             acc += y * y;
-            if (spec)
+            if (spec || beat)
             {
                 dsum += x;
                 if (++dk >= dec)
@@ -1308,18 +1542,27 @@ void dsp_analysis_task(void)
                     float xd = dsum * dgain;
                     dsum = 0.0f;
                     dk = 0;
-                    for (unsigned b = 0; b < nbands; b++)
+                    if (beat && beat_push(&bt, xd))
+                    {
+                        /* when it played: the batch ends about now */
+                        s_beat_t = get_reference_time() - (todo - 1 - i) * (100000000u / fs);
+                        s_beat_period = beat_period_ms(&bt);
+                        s_beat_conf = beat_conf(&bt);
+                        s_beat_seen = 1;
+                    }
+                    for (unsigned b = 0; spec && b < nbands; b++)
                     {
                         float z = bq_f(ob[b], obs[b], xd);
                         oacc[b] += z * z;
                         dacc[b] += z * z;
                     }
-                    on++;
-                    if (++dn >= dlen)
+                    if (spec)
+                        on++;
+                    if (spec && ++dn >= dlen)
                     {
                         for (unsigned b = 0; b < DSP_N_OCTAVES; b++)
                         {
-                            s_disp[b] = (disp && b < nbands && !s_dop) ? cdb(2.0f * dacc[b] / (float) dn) : -100000;
+                            s_disp[b] = (disp && b < nbands && !dop_raw()) ? cdb(2.0f * dacc[b] / (float) dn) : -100000;
                             dacc[b] = 0.0f;
                         }
                         dn = 0;
@@ -1333,7 +1576,7 @@ void dsp_analysis_task(void)
                 float off = g_spl_offset_db;
                 float ms = acc / (float) n;
                 /* SPL = offset (full-scale sine) + 3 dB + 10 log10(mean square) */
-                if (!s_dop && off > -500.0f && ms > 1e-14f)
+                if (!dop_raw() && off > -500.0f && ms > 1e-14f)
                 {
                     float spl = off + 3.0103f + 10.0f * log10f(ms);
                     float pa2 = 4e-10f * powf(10.0f, spl / 10.0f);
@@ -1373,7 +1616,7 @@ void dsp_analysis_task(void)
 static int needs_processing(const dsp_cfg_t *c)
 {
     return c->pre_db < -0.005f || c->nb > 0 || c->pers || c->loud || c->mono || c->xfeed || c->comp
-        || c->agc || c->lim || c->gen;
+        || c->agc || c->lim || c->gen || c->chr || c->conv || c->mix;
 }
 
 int dsp_busy(void)
@@ -1510,7 +1753,7 @@ unsigned dsp_read_levels(int lv[4])
 
 int dsp_speakers_active(void)
 {
-    return s_bin_on && !s_dop;
+    return s_bin_on && !dop_raw();
 }
 
 static int gain_cdb(int32_t g)
@@ -1576,15 +1819,18 @@ int dsp_meas_result(dsp_meas_t *r)
 /* ---------------------------------------------------------------- status */
 unsigned dsp_fs(void)                   { return g_dsp_fs; }
 unsigned dsp_silent_frames(void)        { return s_silent; }
-int      dsp_dop_seen(void)             { return s_dop; }
-int      dsp_dop_active(void)           { return s_dop && ups_ratio() == 1; }
+int      dsp_dop_seen(void)             { return dop_raw(); }
+int      dsp_dop_active(void)           { return dop_raw() && ups_ratio() == 1; }
+int      dsp_dsd_pcm(void)              { return s_dsd_conv; }
+int      dsp_dsd_pcm_setting(void)      { return g_dsd_pcm; }
+void     dsp_set_dsd_pcm(int on)        { g_dsd_pcm = on ? 1 : 0; }
 int      dsp_needs_design(void)         { return g_dsp_fs != 0 && g_dsp_fs != g_dsp_designed_fs; }
-int      dsp_processing(void)           { return g_dsp_cur >= 0 && !s_dop; }
+int      dsp_processing(void)           { return g_dsp_cur >= 0 && !dop_raw(); }
 
 int dsp_active_giveback_cdb(void)
 {
     int c = g_dsp_cur;
-    return (c >= 0 && !s_dop) ? g_dsp_bank[c].giveback_cdb : 0;
+    return (c >= 0 && !dop_raw()) ? g_dsp_bank[c].giveback_cdb : 0;
 }
 
 int dsp_requested_giveback_cdb(void)
@@ -1596,7 +1842,7 @@ int dsp_requested_giveback_cdb(void)
 int dsp_active_loud(void)
 {
     int c = g_dsp_cur;
-    return (c >= 0 && !s_dop) ? g_dsp_bank[c].loud : 0;
+    return (c >= 0 && !dop_raw()) ? g_dsp_bank[c].loud : 0;
 }
 
 int dsp_requested_loud(void)

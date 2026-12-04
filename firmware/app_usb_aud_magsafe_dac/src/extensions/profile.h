@@ -25,6 +25,7 @@
 #define BAND_LP                 (4)
 #define BAND_HP                 (5)
 
+#define PROFILE_N_EQ            (6)         /* EQ choices: five presets and the custom bands (DSP_N_EQ) */
 #define CUSTOM_BANDS            (10)        /* AutoEQ's usual ten; firmware 3.1 and older kept six */
 
 /* personal EQ: a gain per ear at eight audiometric frequencies (profile.c pers_freq[]) */

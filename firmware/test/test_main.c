@@ -19,6 +19,9 @@
 #include "headset.h"
 #include "dsp_ups.h"
 #include "meas.h"
+#include "midi_sysex.h"
+#include "conv.h"
+#include "ns.h"
 #include <unistd.h>
 #include "host_shim.h"
 
@@ -556,8 +559,262 @@ static void test_devcon(void)
         devcon_publish_eq(10, -35, eqb);
         CHECK(devcon_handle(1, DC_GET_EQ, 0, 0, 0, 0, rep, &rl) == 1 && rl == 4 * (2 + 4 * CUSTOM_BANDS) && rep[0] == 10
               && rep[4 * 41] == 39, "ten-band EQ readback (%u bytes)", rl);
-        CHECK(devcon_handle(1, DC_GET_INFO, 0, 0, 0, 0, rep, &rl) == 1 && rep[8] == 2 && rep[16] == TEL0_WORDS, "protocol 2");
+        CHECK(devcon_handle(1, DC_GET_INFO, 0, 0, 0, 0, rep, &rl) == 1 && rep[8] == 4 && rep[16] == TEL0_WORDS && TEL0_WORDS == 22, "protocol 4, 22 tile-0 words");
     }
+}
+
+/* ---------------------------------------------------------------- console over USB MIDI SysEx */
+static const uint8_t t_cinlen[16] = {0, 0, 2, 3, 3, 1, 2, 3, 3, 3, 3, 3, 2, 2, 3, 1};
+
+/* packing written another way (bit by bit), as a check on msx_pack7 */
+static unsigned t_pack(const uint8_t *in, unsigned n, uint8_t *out)
+{
+    unsigned o = 0;
+    for (unsigned g = 0; g * 7 < n; g++)
+    {
+        unsigned h = o++;
+        out[h] = 0;
+        for (unsigned j = 0; j < 7 && g * 7 + j < n; j++)
+        {
+            uint8_t b = in[g * 7 + j];
+            if (b & 0x80)
+                out[h] |= (uint8_t)(1u << j);
+            out[o++] = b & 0x7F;
+        }
+    }
+    return o;
+}
+
+static unsigned t_request(unsigned seq, unsigned req, unsigned wv, unsigned wi, const uint8_t *d, unsigned dn, uint8_t *sx)
+{
+    uint8_t raw[80];
+    unsigned n = 0, x = 0;
+    raw[0] = wv; raw[1] = wv >> 8; raw[2] = wi; raw[3] = wi >> 8;
+    for (unsigned i = 0; i < dn; i++) raw[4 + i] = d[i];
+    sx[n++] = 0xF0; sx[n++] = 0x7D; sx[n++] = 0x4D; sx[n++] = 0x53; sx[n++] = 0x01; sx[n++] = seq; sx[n++] = req;
+    n += t_pack(raw, 4 + dn, sx + n);
+    for (unsigned i = 4; i < n; i++) x ^= sx[i];
+    sx[n++] = x & 0x7F;
+    sx[n++] = 0xF7;
+    return n;
+}
+
+/* style 0: CIN 4 / 5-7 packets; style 1: one byte per packet (CIN F) with MIDI clock in between */
+static void t_send(const uint8_t *sx, unsigned n, int style)
+{
+    if (style == 0)
+    {
+        unsigned w[64], c = msx_events(sx, n, 0, w);
+        for (unsigned i = 0; i < c; i++) msx_rx_word(w[i]);
+        return;
+    }
+    for (unsigned i = 0; i < n; i++)
+    {
+        msx_rx_word(0x0F | ((unsigned) sx[i] << 8));
+        if (i % 5 == 2) msx_rx_word(0x0F | (0xF8u << 8));
+    }
+}
+
+static unsigned t_collect(uint8_t *out, unsigned max)
+{
+    unsigned n = 0;
+    while (msx_tx_count())
+    {
+        unsigned w = msx_tx_pop();
+        for (unsigned j = 0; j < t_cinlen[w & 15] && n < max; j++)
+            out[n++] = (w >> (8 * (j + 1))) & 0xFF;
+    }
+    return n;
+}
+
+/* checks the framing of the first reply in buf; returns its length (0: bad) */
+static unsigned t_reply(const uint8_t *b, unsigned n, unsigned *seq, unsigned *req, unsigned *st, uint8_t *d, unsigned *dn)
+{
+    unsigned e = 0, x = 0;
+    while (e < n && b[e] != 0xF7) e++;
+    if (e >= n || e < 9 || b[0] != 0xF0 || b[1] != 0x7D || b[2] != 0x4D || b[3] != 0x53 || b[4] != 0x02)
+        return 0;
+    for (unsigned i = 4; i < e - 1; i++) x ^= b[i];
+    if ((x & 0x7F) != b[e - 1])
+        return 0;
+    *seq = b[5]; *req = b[6]; *st = b[7];
+    *dn = msx_unpack7(b + 8, e - 9, d);
+    return e + 1;
+}
+
+static void test_midi(void)
+{
+    uint8_t sx[400], rx[4096], d[400], a[300], p1[400], p2[400];
+    unsigned n, seq, req, st, dn, c[6];
+
+    /* the packing */
+    {
+        const uint8_t v[3] = {0x80, 0x01, 0xFF};
+        n = msx_pack7(v, 3, p1);
+        CHECK(n == 4 && p1[0] == 0x05 && p1[1] == 0x00 && p1[2] == 0x01 && p1[3] == 0x7F, "pack7 vector");
+        int ok = 1;
+        for (unsigned len = 0; len <= 300 && ok; len += 1 + len / 7)
+        {
+            for (unsigned i = 0; i < len; i++) a[i] = (uint8_t)(i * 151 + len * 7 + 3);
+            unsigned k1 = msx_pack7(a, len, p1), k2 = t_pack(a, len, p2);
+            ok = k1 == k2 && k1 == len + (len + 6) / 7 && !memcmp(p1, p2, k1);
+            for (unsigned i = 0; i < k1; i++) ok = ok && p1[i] < 0x80;
+            ok = ok && msx_unpack7(p1, k1, d) == len && !memcmp(d, a, len);
+        }
+        CHECK(ok, "pack7 / unpack7 round trip, 0-300 bytes");
+        const uint8_t s7[7] = {0xF0, 1, 2, 3, 4, 5, 0xF7}, s6[6] = {0xF0, 1, 2, 3, 4, 0xF7};
+        unsigned w[4];
+        CHECK(msx_events(s7, 7, 0, w) == 3 && w[0] == (0x04 | 0xF0 << 8 | 1 << 16 | 2u << 24) && (w[1] & 15) == 4
+              && w[2] == (0x05 | 0xF7 << 8), "events: 7 bytes end with CIN 5");
+        CHECK(msx_events(s6, 6, 0, w) == 2 && w[1] == (0x07 | 3 << 8 | 4 << 16 | 0xF7u << 24), "events: 6 bytes end with CIN 7");
+    }
+
+    msx_init();
+    while (devcon_pop(c));
+
+    /* info */
+    n = t_request(5, DC_GET_INFO, 0, 0, 0, 0, sx);
+    t_send(sx, n, 0);
+    n = t_collect(rx, sizeof rx);
+    CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) == n && seq == 5 && req == DC_GET_INFO && st == MSX_OK && dn == 20
+          && d[0] == 'M' && d[3] == 'C' && d[4] == FW_VERSION_PATCH && d[5] == FW_VERSION_MINOR && d[6] == FW_VERSION_MAJOR
+          && d[16] == TEL0_WORDS, "info over SysEx (%u bytes, status %u)", dn, st);
+
+    /* settings */
+    n = t_request(6, DC_SET_PARAM, P_TRIM, 6, 0, 0, sx);
+    t_send(sx, n, 0);
+    n = t_collect(rx, sizeof rx);
+    CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && seq == 6 && st == MSX_OK && dn == 0
+          && devcon_pop(c) && c[0] == DCQ_PARAM && c[1] == P_TRIM && c[2] == 6, "set param over SysEx");
+    n = t_request(7, DC_SET_PARAM, P_BALANCE, 0xFFFE, 0, 0, sx);
+    t_send(sx, n, 1);
+    n = t_collect(rx, sizeof rx);
+    CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && st == MSX_OK && devcon_pop(c) && (int) c[2] == -2,
+          "negative value, one byte per packet with MIDI clock in between");
+    {
+        const uint8_t bd[8] = {2, BAND_LSC, 0x64, 0x00, 0xE2, 0xFF, 0xD2, 0x02};
+        n = t_request(8, DC_SET_BAND, 0, 0, bd, 8, sx);
+        t_send(sx, n, 0);
+        n = t_collect(rx, sizeof rx);
+        CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && st == MSX_OK && devcon_pop(c) && c[0] == DCQ_BAND && c[1] == 2
+              && c[3] == 100 && (int) c[4] == -30 && c[5] == 722, "band over SysEx (bytes with the top bit set)");
+        const uint8_t pe[18] = {1, 0xFC, 0, 2, 4, 6, 8, 10, 12, 14, 1, 1, 1, 1, 1, 1, 1, 0xE2};
+        pers_eq_t e;
+        n = t_request(9, DC_SET_PERS, 0, 0, pe, 18, sx);
+        t_send(sx, n, 0);
+        n = t_collect(rx, sizeof rx);
+        CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && st == MSX_OK && devcon_pop(c) && c[0] == DCQ_PERS
+              && pers_unpack(&e, c + 1) && e.bal == -4 && e.gain[0][7] == 14, "personal EQ over SysEx");
+    }
+
+    /* telemetry and a block: the longest replies */
+    {
+        unsigned t1[T_WORDS], t0[TEL0_WORDS], bl[BLK_MAX_WORDS];
+        for (unsigned i = 0; i < T_WORDS; i++) t1[i] = 0x81000000u + i * 0x01010101u;
+        for (unsigned i = 0; i < TEL0_WORDS; i++) t0[i] = 0xFF00FF00u ^ i;
+        devcon_publish(t1, t0);
+        n = t_request(10, DC_GET_TELEMETRY, 0, 0, 0, 0, sx);
+        t_send(sx, n, 1);
+        n = t_collect(rx, sizeof rx);
+        int ok = t_reply(rx, n, &seq, &req, &st, d, &dn) == n && st == MSX_OK && dn == 4 * (T_WORDS + TEL0_WORDS);
+        for (unsigned i = 0; ok && i < T_WORDS + TEL0_WORDS; i++)
+        {
+            unsigned v = d[4 * i] | d[4 * i + 1] << 8 | d[4 * i + 2] << 16 | (unsigned) d[4 * i + 3] << 24;
+            ok = v == (i < T_WORDS ? t1[i] : t0[i - T_WORDS]);
+        }
+        CHECK(ok, "telemetry over SysEx (%u bytes in a %u-byte message)", dn, n);
+        for (unsigned i = 0; i < BLK_MAX_WORDS; i++) bl[i] = 0xDEADBEEFu + i;
+        devcon_publish_block(BLK_MEAS, bl, BLK_MAX_WORDS);
+        n = t_request(11, DC_GET_BLOCK, BLK_MEAS, 0, 0, 0, sx);
+        t_send(sx, n, 0);
+        n = t_collect(rx, sizeof rx);
+        CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && st == MSX_OK && dn == 4 * BLK_MAX_WORDS
+              && d[4 * 71] == ((0xDEADBEEFu + 71) & 255), "a 72-word block over SysEx");
+        n = t_request(12, DC_GET_BLOCK, 9, 0, 0, 0, sx);
+        t_send(sx, n, 0);
+        n = t_collect(rx, sizeof rx);
+        CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && st == MSX_REFUSED && dn == 0, "unknown block refused");
+    }
+
+    /* errors */
+    {
+        unsigned bad0 = (msx_stats() >> 16) & 255;
+        n = t_request(13, DC_SET_PARAM, P_TRIM, 2, 0, 0, sx);
+        sx[n - 2] ^= 0x11;
+        t_send(sx, n, 0);
+        n = t_collect(rx, sizeof rx);
+        CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && seq == 13 && st == MSX_MALFORMED && !devcon_pop(c)
+              && ((msx_stats() >> 16) & 255) == bad0 + 1, "bad checksum: malformed, nothing queued");
+        n = t_request(14, 0x6F, 0, 0, 0, 0, sx);
+        t_send(sx, n, 0);
+        n = t_collect(rx, sizeof rx);
+        CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && st == MSX_UNKNOWN, "unknown request");
+        const uint8_t other[8] = {0xF0, 0x43, 0x10, 0x4C, 0x00, 0x00, 0x7E, 0xF7};
+        t_send(other, 8, 0);
+        CHECK(msx_tx_count() == 0, "someone else's SysEx: no answer");
+        unsigned w[80], k = 0;
+        w[k++] = 0x04 | 0xF0 << 8 | 0x7D << 16 | 0x4D << 24;
+        for (int i = 0; i < 70; i++) w[k++] = 0x04 | 0x01 << 8 | 0x02 << 16 | 0x03 << 24;
+        w[k++] = 0x05 | 0xF7 << 8;
+        for (unsigned i = 0; i < k; i++) msx_rx_word(w[i]);
+        CHECK(msx_tx_count() == 0 && ((msx_stats() >> 16) & 255) == bad0 + 2, "overlong SysEx dropped");
+        n = t_request(15, DC_SET_PARAM, P_TRIM, 3, 0, 0, sx);
+        msx_rx_word(0x04 | 0xF0 << 8 | 0x7D << 16 | 0x4D << 24);
+        msx_rx_word(0x09 | 0x90 << 8 | 60 << 16 | 100 << 24);      /* a note-on cuts it off */
+        t_send(sx, n, 0);
+        n = t_collect(rx, sizeof rx);
+        CHECK(t_reply(rx, n, &seq, &req, &st, d, &dn) && seq == 15 && st == MSX_OK && devcon_pop(c) && c[2] == 3,
+              "a status byte inside SysEx: dropped, the next request works");
+        while (devcon_pop(c));
+    }
+
+    /* each sender has its own queue */
+    {
+        unsigned char rep[64];
+        unsigned rl, refused = 0;
+        for (unsigned i = 0; i < 33; i++)
+        {
+            n = t_request(i & 127, DC_ACTION, DA_SAVE_NOW, 0, 0, 0, sx);
+            t_send(sx, n, 0);
+            n = t_collect(rx, sizeof rx);
+            if (t_reply(rx, n, &seq, &req, &st, d, &dn) && st == MSX_REFUSED) refused++;
+        }
+        CHECK(refused == 1, "MIDI queue full: refused (%u)", refused);
+        CHECK(devcon_handle(0, DC_ACTION, DA_DOSE_RESET, 0, 0, 0, rep, &rl) == 1, "endpoint 0 queue still takes commands");
+        unsigned got = 0, dose = 0;
+        while (devcon_pop(c)) { got++; if (c[1] == DA_DOSE_RESET) dose = 1; }
+        CHECK(got == 33 && dose, "both queues drained (%u)", got);
+    }
+
+    /* identity */
+    {
+        const uint8_t idr[6] = {0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7};
+        t_send(idr, 6, 0);
+        n = t_collect(rx, sizeof rx);
+        CHECK(n == 15 && rx[4] == 0x02 && rx[5] == 0x7D && rx[6] == 0x4D && rx[7] == 0x53 && rx[11] == FW_VERSION_MINOR
+              && rx[14] == 0xF7, "universal identity reply");
+    }
+
+    /* the host not reading: replies beyond the queue are dropped, the queued ones stay whole */
+    {
+        unsigned dr0 = msx_stats() >> 24;
+        for (unsigned i = 0; i < 6; i++)
+        {
+            n = t_request(20 + i, DC_GET_TELEMETRY, 0, 0, 0, 0, sx);
+            t_send(sx, n, 0);
+        }
+        CHECK((msx_stats() >> 24) == dr0 + 2, "two replies dropped (%u)", (msx_stats() >> 24) - dr0);
+        n = t_collect(rx, sizeof rx);
+        unsigned off = 0, ok = 1;
+        for (unsigned i = 0; i < 4 && ok; i++)
+        {
+            unsigned l = t_reply(rx + off, n - off, &seq, &req, &st, d, &dn);
+            ok = l && seq == 20 + i && dn == 4 * (T_WORDS + TEL0_WORDS);
+            off += l;
+        }
+        CHECK(ok && off == n, "four whole replies queued");
+    }
+    CHECK((msx_stats() & 0xFFFF) > 30, "request count %u", msx_stats() & 0xFFFF);
 }
 
 /* ---------------------------------------------------------------- the audio path */
@@ -655,6 +912,7 @@ static double sine_gain(double f, double amp_dbfs, int in_mask, int out_ch, unsi
 }
 
 static void test_audio_32(void);
+static void test_audio_34(void);
 static void test_audio(void)
 {
     pthread_t t[4];
@@ -774,7 +1032,8 @@ static void test_audio(void)
     dl_set_param(P_SENS, 0, fb);
     dl_host_volume(20, 20, 0);
 
-    /* 9. DoP passes untouched even with EQ on */
+    /* 9. DSD conversion off: DoP passes untouched even with EQ on, and the DAC decodes it */
+    dl_set_param(P_DSD_PCM, 0, fb);
     dl_set_param(P_EQ, 1, fb);
     settle();
     exact = 1;
@@ -785,9 +1044,55 @@ static void test_audio(void)
         frame(a, b, &ol, &or_);
         if (i > 40 && (ol != a || or_ != b)) exact = 0;
     }
-    CHECK(exact && dsp_dop_active(), "DoP bit-exact");
+    CHECK(exact && dsp_dop_active() && !dsp_dsd_pcm(), "DoP bit-exact");
     run_silence(200);
     dl_set_param(P_EQ, 0, fb);
+
+    /* 9b. firmware 3.5, conversion on (the default): DoP becomes PCM, the DAC stays in PCM mode,
+     * and the DSP works on it. 0xEEEE = 75 % ones = half scale. */
+    dl_set_param(P_DSD_PCM, 1, fb);
+    settle();
+    {
+        int32_t pk_mute = 0;
+        double s = 0;
+        unsigned n = 0;
+        for (int i = 0; i < 1200; i++)
+        {
+            unsigned m = (i & 1) ? 0xFA : 0x05;
+            int32_t a = (int32_t)((m << 24) | (0xEEEEu << 8));
+            frame(a, a, &ol, &or_);
+            if (i >= 31 && i < 31 + DSD_FLUSH_FRAMES && abs(ol) > pk_mute) pk_mute = abs(ol);
+            if (i >= 600) { s += ol / 2147483648.0; n++; }
+        }
+        dl_telemetry(tel);
+        CHECK(dsp_dsd_pcm() && !dsp_dop_active() && !dsp_dop_seen(), "DSD to PCM: on, DAC left in PCM mode");
+        CHECK(pk_mute == 0, "DSD to PCM: silent while the filter fills (peak %d)", pk_mute);
+        CHECK(fabs(s / n - 0.5) < 1e-5, "DSD to PCM: 75 %% ones = %.6f (want 0.5)", s / n);
+        CHECK((dl_status_flags() & ST_DSD_PCM) && ((tel[T_BITS] >> 9) & 3) == 3, "DSD to PCM: status and telemetry");
+    }
+    /* with the DSP on (mono), the converted DSD goes through it: left +0.5 and right -0.5 (25 %
+     * ones) mix to 0 */
+    dl_set_param(P_MONO, 1, fb);
+    {
+        double s = 0;
+        unsigned n = 0;
+        for (int i = 0; i < 6000; i++)
+        {
+            unsigned m = (i & 1) ? 0xFA : 0x05;
+            int32_t a = (int32_t)((m << 24) | (0xEEEEu << 8)), b = (int32_t)((m << 24) | (0x8888u << 8));
+            frame(a, b, &ol, &or_);
+            if (i >= 5000) { s += fabs(ol / 2147483648.0) + fabs(or_ / 2147483648.0); n++; }
+        }
+        CHECK(dsp_processing() && dsp_dsd_pcm() && s / n < 0.001,
+              "DSD to PCM through the DSP (mono): %.5f, processing %d", s / n, dsp_processing());
+    }
+    dl_set_param(P_MONO, 0, fb);
+    /* back to PCM: conversion stops and PCM plays at its level again (test 8's limiter may still be
+     * in its 10 s hold, so the path need not be bit-exact here) */
+    run_silence(400);
+    settle();
+    g = sine_gain(1000, -20, 3, 0, 0);
+    CHECK(!dsp_dsd_pcm() && !dsp_dop_seen() && fabs(g) < 0.1, "PCM after DSD: conversion off, 1 kHz at %.3f dB", g);
 
     /* 10. generator */
     dl_set_param(P_GEN_FREQ, 1000, fb);
@@ -1066,7 +1371,9 @@ static void test_upsampler(void)
         CHECK(img < -125.0, "x8 image at 43.1 kHz %.1f dB", img);
     }
     CHECK(ups_misses() == 0, "no late frames: %u", ups_misses());
-    /* DoP while upsampling: silence, and the controller holds the DAC at the stream rate */
+    /* DoP while upsampling, DSD conversion off: silence, and the controller holds the DAC at the
+     * stream rate */
+    dsp_set_dsd_pcm(0);
     {
         unsigned fb[2], quiet = 1;
         for (i = 0; i < 4000; i++)
@@ -1085,6 +1392,26 @@ static void test_upsampler(void)
         UserBufferManagementInit(44100);
     }
     ups_hold(UPS_HOLD_DOP, 0);
+    /* firmware 3.5, conversion on: DoP is PCM by the time it reaches the upsampler, so it keeps
+     * upsampling and plays */
+    dsp_set_dsd_pcm(1);
+    UserUpsRatio(44100);
+    UserBufferManagementInit(44100);
+    {
+        unsigned fb[2], loud = 0;
+        for (i = 0; i < 4000; i++)
+        {
+            unsigned m = (i & 1) ? 0xFA : 0x05;
+            sio[0] = (m << 24) | 0xEEEE00;
+            sio[1] = (m << 24) | 0xEEEE00;
+            UserBufferManagement(sio, adc);
+            ups_test_sync();
+            if (i > 1000 && sio[0] != 0) loud++;
+            if (i % 882 == 0) dl_tick(20, 1, fb);
+        }
+        CHECK(loud > 2900 && dsp_dsd_pcm() && !(ups_hold_bits() & UPS_HOLD_DOP) && ups_ratio() > 1,
+              "DSD to PCM while upsampling: plays, upsampled x%u (%u loud frames)", ups_ratio(), loud);
+    }
     ups_set_enable(0);
     UserUpsRatio(44100);
     UserBufferManagementInit(44100);
@@ -1329,6 +1656,201 @@ static void test_audio_32(void)
     }
 
     test_upsampler();
+    test_audio_34();
+}
+
+/* ---------------------------------------------------------------- firmware 3.4 through the pipeline */
+static void *th_conv(void *p) { (void) p; dsp_conv_task(); return 0; }
+static chanend_t ns_a, ns_b;
+static void *th_ns_isr(void *p)
+{
+    (void) p;
+    while (1)
+    {
+        uint32_t w = s_chan_in_word(ns_b);
+        s_chan_out_word(ns_b, ns_isr_word(w));
+    }
+    return 0;
+}
+static void *th_ns_poll(void *p) { (void) p; while (1) if (!ns_poll()) usleep(200); return 0; }
+
+/* RMS of the left output over n frames, dBFS (sine-referenced); music and mic sines as given */
+static double out_level(double f_mus, double mus_dbfs, double f_mic, double mic_dbfs, int syll, unsigned n, unsigned warm)
+{
+    double am = pow(10.0, mus_dbfs / 20.0) * 2147483647.0, ak = pow(10.0, mic_dbfs / 20.0) * 2147483647.0, e = 0;
+    unsigned per = g_fs * 3 / 10, on = g_fs / 5;
+    int32_t ol, or_;
+    for (unsigned i = 0; i < n + warm; i++)
+    {
+        int32_t x = (mus_dbfs > -200) ? (int32_t)(am * sin(2 * M_PI * f_mus * i / g_fs)) : 0;
+        t_mic_in = (mic_dbfs > -200 && (!syll || (i % per) < on)) ? (int32_t)(ak * sin(2 * M_PI * f_mic * i / g_fs)) : 0;
+        frame(x, x, &ol, &or_);
+        if (i >= warm) e += (double) ol * ol;
+    }
+    t_mic_in = 0;
+    return 10 * log10(e / n / (2147483647.0 * 2147483647.0 / 2) + 1e-30);
+}
+
+static void conv_send_delta(unsigned kind, unsigned paths, unsigned fs_ir, float v)
+{
+    unsigned send = dl_conv_load(kind, paths, 64, fs_ir, 0), w[64];
+    memset(w, 0, sizeof w);
+    for (unsigned p = 0; p < paths; p++)            /* tap 0 of every path: v, the rest 0 */
+    {
+        unsigned q = (unsigned)(int)(v * 32768.0f) & 0xFFFF;
+        w[p / 2] |= q << (16 * (p & 1));
+    }
+    for (unsigned i = 0; i < (send * paths + 1) / 2; i += 64)
+    {
+        unsigned n = (send * paths + 1) / 2 - i;
+        dl_conv_data(w, n > 64 ? 64 : n);
+        memset(w, 0, sizeof w);
+    }
+    dl_conv_done();
+    for (int k = 0; k < 200 && conv_state() != CONV_ST_READY; k++)
+        usleep(2000);
+}
+
+static void test_audio_34(void)
+{
+    unsigned fb[2], r[DL_NREGS], tel[T_WORDS];
+    pthread_t tc, tn1, tn2;
+    double g, a, b;
+
+    dl_set_param(P_UPSAMPLE, 0, fb);
+    dl_host_volume(20, 20, 0);
+    settle();
+    CHECK(!dsp_processing(), "3.4: starts bit-exact");
+
+    /* 30. character: tube, unity for small signals, in the status and telemetry */
+    dl_set_param(P_CHAR, CHAR_TUBE, fb);
+    dl_set_param(P_CHAR_DRIVE, 50, fb);
+    settle();
+    g = sine_gain(1000, -40, 3, 0, 0);
+    dl_telemetry(tel);
+    CHECK(dsp_processing() && fabs(g) < 0.4 && (dl_status_flags() & ST_CHAR) && (tel[T_CHAR] & 0xFF) == CHAR_TUBE
+          && ((tel[T_CHAR] >> 8) & 0xFF) == 50, "tube in the chain, %.2f dB at -40 dBFS", g);
+    dl_set_param(P_CHAR, CHAR_OFF, fb);
+    settle();
+    CHECK(!dsp_processing(), "character off: bit-exact again");
+
+    /* 31. convolution: a 48 kHz IR (a tap of 0.5) built for the 44.1 kHz stream on its own thread */
+    pthread_create(&tc, 0, th_conv, 0);
+    usleep(5000);
+    conv_send_delta(CONV_KIND_EQ2, 2, 48000, 0.5f);
+    settle();
+    g = sine_gain(1000, -20, 3, 0, 0);
+    dl_dac_regs(r);
+    dl_telemetry(tel);
+    CHECK(conv_ready_for(44100) && (dl_status_flags() & ST_CONV) && fabs(g + 1.0) < 0.15,
+          "EQ2 IR in the chain: %.2f dB (the loudest frequency 1 dB under full scale)", g);
+    CHECK(r[DL_VOL_A] == 30 && (int) tel[T_CONV_NORM] > 480 && (int) tel[T_CONV_NORM] < 520,
+          "the engine raised the IR %.2f dB, the DAC turns down by as much (%u)", (int) tel[T_CONV_NORM] / 100.0, r[DL_VOL_A]);
+    CHECK((tel[T_CONV] & 0xF) == CONV_ST_READY && (tel[T_CONV_INFO] & 0xFFFF) == 3072 && (tel[T_CONV_INFO] >> 25) == 44,
+          "conv telemetry %08x %08x", tel[T_CONV], tel[T_CONV_INFO]);
+    /* a measured room replaces the speakers simulation */
+    dl_set_param(P_XFEED, 3, fb);
+    conv_send_delta(CONV_KIND_ROOM_SYM, 2, 44100, 0.5f);
+    settle();
+    CHECK(conv_ready_for(44100) && !dsp_speakers_active() && (dl_status_flags() & ST_CONV), "room IR: no simulated room");
+    dl_set_param(P_XFEED, 0, fb);
+    /* a new rate wants the IR again; a pause doesn't */
+    (void) dl_take_conv_reload();
+    dl_set_fs(0);
+    CHECK(!dl_take_conv_reload(), "a pause keeps the IR");
+    dl_set_fs(48000);
+    CHECK(dl_take_conv_reload() && conv_state() == CONV_ST_STALE, "48 kHz: send it again");
+    dl_set_fs(44100);
+    CHECK(dl_take_conv_reload(), "back to 44.1 kHz: again");
+    conv_send_delta(CONV_KIND_EQ2, 2, 48000, 0.5f);
+    settle();
+    CHECK(conv_ready_for(44100), "rebuilt");
+    dl_conv_off();
+    settle();
+    CHECK(!dsp_processing() && !(dl_status_flags() & ST_CONV), "IR off: bit-exact again");
+
+    /* 32. a game: the mix stage on, its sounds over silence */
+    dl_set_param(P_GAME_ON, 1, fb);
+    settle();
+    dl_set_param(P_SFX, SFX_START, fb);
+    a = out_level(0, -1000, 0, -1000, 0, g_fs / 2, 0);
+    CHECK(dsp_processing() && dl_generator_on() && a > -40 && a < -26, "game sound at %.1f dBFS", a);
+    dl_set_param(P_GAME_ON, 0, fb);
+    settle();
+    CHECK(!dsp_processing(), "game over: bit-exact again");
+
+    /* 33. a call with a headset: your voice in the headphones 20 dB down */
+    dsp_set_mic(1);
+    dl_set_param(P_MIC_GATE, 0, fb);
+    dl_set_param(P_MIC_AGC, 0, fb);
+    dl_set_headset(1);
+    dl_set_param(P_CALL, 1, fb);
+    dl_set_param(P_SIDETONE, -20, fb);
+    settle();
+    a = out_level(0, -1000, 1000, -20, 0, g_fs / 2, g_fs / 4);
+    CHECK(a > -41.5 && a < -38.5, "sidetone at %.1f dBFS (mic at -20)", a);
+    dl_set_param(P_CALL, 0, fb);
+
+    /* 34. awareness: the music 15 dB down while you talk, back when you stop */
+    dl_set_param(P_AWARE, 1, fb);
+    dl_set_param(P_DUCK_DB, 15, fb);
+    settle();
+    b = out_level(700, -20, 0, -1000, 0, g_fs / 2, g_fs);
+    a = out_level(700, -20, 1100, -20, 1, g_fs / 2, g_fs / 2);
+    CHECK(b - a > 12 && b - a < 17 && (dl_status_flags() & ST_DUCKED), "talking: music %.1f dB down", b - a);
+    g = out_level(700, -20, 0, -1000, 0, g_fs / 2, 4 * g_fs);   /* 1.2 s hold, then the release */
+    CHECK(fabs(g - b) < 1.0 && !(dl_status_flags() & ST_DUCKED), "quiet: music back (%.1f dB)", g - b);
+    /* talk-through: the room in while ducked */
+    dl_set_param(P_AWARE, 2, fb);
+    dl_set_param(P_TALK_DB, 0, fb);
+    a = out_level(0, -1000, 1100, -20, 1, g_fs / 2, g_fs / 2);
+    CHECK(a > -27 && a < -20, "talk-through: the mic at %.1f dBFS", a);
+    dl_set_param(P_AWARE, 0, fb);
+    dl_set_headset(0);
+    settle();
+
+    /* 35. the mic through the noise suppressor (another thread here, tile 0 on the chip) */
+    shim_chan_pair(&ns_a, &ns_b);
+    dsp_ns_register(ns_a);
+    pthread_create(&tn1, 0, th_ns_isr, 0);
+    pthread_create(&tn2, 0, th_ns_poll, 0);
+    {
+        double in_db, off_db, on_db, lp = 0;
+        int32_t ol, or_;
+        unsigned n = g_fs, warm = g_fs / 2;
+        off_db = 0;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            double e = 0, ein = 0;
+            if (pass == 1)
+            {
+                ns_request(1);
+                for (int k = 0; k < 100 && !ns_ready(); k++)
+                    usleep(1000);
+                dl_set_param(P_NS_ROUTE, 1, fb);
+            }
+            for (unsigned i = 0; i < n + warm; i++)
+            {
+                t_noise = t_noise * 1664525u + 1013904223u;
+                lp += 0.05 * ((double)(int32_t) t_noise / 2147483648.0 - lp);
+                t_mic_in = (int32_t)(lp * 0.1 * 2147483648.0);
+                frame(0, 0, &ol, &or_);
+                if (i >= warm) { e += (double) t_mic_out * t_mic_out; ein += (double) t_mic_in * t_mic_in; }
+            }
+            in_db = 10 * log10(ein);
+            if (pass == 0) off_db = 10 * log10(e) - in_db;
+            else on_db = 10 * log10(e) - in_db;
+        }
+        t_mic_in = 0;
+        dl_telemetry(tel);
+        CHECK(ns_ready() && on_db < off_db - 10 && (tel[T_AWARE] & 0x80) && (dl_status_flags() & ST_NS),
+              "noise suppressor: room noise %.1f dB without, %.1f dB with", off_db, on_db);
+        dl_set_param(P_NS_ROUTE, 0, fb);
+        ns_request(0);
+    }
+    dl_set_param(P_MIC_GATE, MIC_GATE_DEFAULT, fb);
+    dl_set_param(P_MIC_AGC, MIC_AGC_DEFAULT, fb);
+    settle();
 }
 
 /* ---------------------------------------------------------------- headset (rev 3.0) */
@@ -1461,6 +1983,9 @@ static void test_headset(void)
     }
 }
 
+void test_34(int *pass, int *fail);
+void test_35(int *pass, int *fail);
+
 int main(void)
 {
     test_profile();
@@ -1469,7 +1994,12 @@ int main(void)
     test_hostvol();
     test_store();
     test_devcon();
+    test_midi();
     test_headset();
+#ifndef NO_T34
+    test_34(&s_pass, &s_fail);
+#endif
+    test_35(&s_pass, &s_fail);
     test_audio();
     printf("%d passed, %d failed\n", s_pass, s_fail);
     return s_fail ? 1 : 0;

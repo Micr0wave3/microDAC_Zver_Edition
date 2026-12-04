@@ -27,6 +27,11 @@
             <Port Location="XS1_PORT_16B" Name="PORT_MCLK_COUNT"/>
             <Port Location="XS1_PORT_1D"  Name="PORT_MCLK_IN_USB"/>
 
+            <!-- Firmware 3.3: lib_xua's MIDI task wants two ports and the board's MIDI thread never uses
+                 them; X0D12 and X0D13 are not bonded out on the QF60 package, so they have no pins -->
+            <Port Location="XS1_PORT_1E"  Name="PORT_MIDI_OUT"/>
+            <Port Location="XS1_PORT_1F"  Name="PORT_MIDI_IN"/>
+
             <!-- CS43131 control: X0D37 (pin 44) SCL, X0D38 (pin 45) SDA; declared in audiohw.xc -->
 
             <!-- Media buttons (rev 3.0 order), active low: port 8D bits 3-7 = X0D39 play/pause (pin 47),
