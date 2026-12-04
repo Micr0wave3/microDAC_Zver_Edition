@@ -242,6 +242,62 @@ svg.wiring .p { fill: var(--soft); stroke: var(--ink2); }
   </div>
 </section>
 
+<section class="tab" id="t-effects">
+  <div class="grid">
+    <div class="card"><h2>Character</h2><div id="fx-char"></div>
+      <p>Tape: soft saturation behind a treble pre-emphasis, head bump, wow and flutter, hiss. Tube: second
+      harmonic first, a little warmth. Vinyl: a softer top, wow at 33&#8531;, surface noise, crackle, narrower bass.
+      Small signals pass at their own level.</p></div>
+    <div class="card"><h2>Convolution</h2><div id="fx-conv"></div>
+      <p>Four slots in the DAC's flash. A room takes the place of the speakers simulation.</p>
+      <div id="irSlots"></div></div>
+    <div class="card wide"><h2>Headphone correction from AutoEQ</h2>
+      <p>Paste or pick AutoEQ's ParametricEQ.txt, GraphicEQ.txt or its results CSV: it becomes a 48 kHz FIR filter
+      (any number of filters, no ten-band limit), and the DAC resamples it to every rate.</p>
+      <textarea id="irText" placeholder="Preamp: -6.4 dB&#10;Filter 1: ON LSC Fc 105 Hz Gain 5.8 dB Q 0.70&#10;...  or  GraphicEQ: 20 -2.1; 21 -2.0; ..."></textarea>
+      <div class="row" style="gap:8px"><input type="file" id="irTextFile" accept=".txt,.csv,text/plain">
+        <span class="seg" id="irPhase"><button data-v="min" class="on">minimum phase</button><button data-v="linear">linear phase</button></span></div>
+      <canvas class="plot" id="irPlot"></canvas>
+      <div class="lr-key"><span><i style="background:var(--accent)"></i>the filter as designed</span><span><i style="background:var(--ink2)"></i>the target</span><span id="irInfo"></span></div>
+      <div class="row" style="gap:8px"><label>Slot <select id="irSlotA"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+        <label>Name <input type="text" id="irNameA" maxlength="12" size="12" value="AutoEQ"></label>
+        <button class="b" id="irDesign">Design</button><button class="b primary" id="irSendA">Send and use it</button></div>
+    </div>
+    <div class="card wide"><h2>Impulse response file</h2>
+      <p>A WAV (16, 24 or 32-bit, or float): one or two channels are an EQ (left, right) or a symmetric room
+      (ipsilateral, contralateral); four channels a room (LL, LR, RL, RR: the speaker first). It's cut to what the engine runs.</p>
+      <div class="row" style="gap:8px"><input type="file" id="irWav" accept=".wav,audio/wav">
+        <span class="seg" id="irWavKind"><button data-v="1" class="on">EQ</button><button data-v="2">symmetric room</button></span></div>
+      <div class="row" style="gap:8px"><label>Slot <select id="irSlotB"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+        <label>Name <input type="text" id="irNameB" maxlength="12" size="12" value="Room"></label>
+        <button class="b primary" id="irSendB">Send and use it</button><span class="v" id="irWavInfo"></span></div>
+    </div>
+  </div>
+</section>
+
+<section class="tab" id="t-calls">
+  <div class="grid">
+    <div class="card"><h2>Noise suppression</h2><div id="call-ns"></div>
+      <p>RNNoise cleans the headset mic while an app records it (a call), at 44.1 or 48 kHz. It replaces the noise gate
+      and adds 30 ms.</p></div>
+    <div class="card"><h2>Conversation awareness</h2><div id="call-aware"></div>
+      <p>The music goes down while you talk into the headset mic (it learns how much music leaks into the mic,
+      so the music itself doesn't set it off). With the room on, you hear what the mic hears while it's down.</p></div>
+    <div class="card"><h2>Sidetone</h2><div id="call-side"></div>
+      <p>Your own voice in the headphones during calls, so you don't shout. Straight from the mic, no delay.</p></div>
+  </div>
+</section>
+
+<section class="tab" id="t-games">
+  <div class="grid">
+    <div class="card"><h2>Games</h2><div id="game-main"></div>
+      <p>VOL+ and VOL− held together for 2 s opens the menu on the display (and leaves). While a game is up the keys
+      play it: VOL+ up, VOL− down, PREV left, NEXT right, PLAY the action. The music keeps playing.</p>
+      <div class="row" style="gap:8px" id="gameBtns"></div></div>
+    <div class="card"><h2>Now</h2><div id="game-now"></div></div>
+  </div>
+</section>
+
 <section class="tab" id="t-display">
   <div class="grid">
     <div class="card"><h2>Display</h2><div id="disp-main"></div></div>
@@ -275,21 +331,28 @@ svg.wiring .p { fill: var(--soft); stroke: var(--ink2); }
 "use strict";
 /* ------------------------------------------------------------------ protocol (devcon.h, board.h) */
 const VID = 0x20b1, PID = 0x0016;
-const DC = {INFO: 0x60, TEL: 0x61, PARAM: 0x62, BAND: 0x63, ACTION: 0x64, EQ: 0x65, PERS: 0x66, BLOCK: 0x67};
+const DC = {INFO: 0x60, TEL: 0x61, PARAM: 0x62, BAND: 0x63, ACTION: 0x64, EQ: 0x65, PERS: 0x66, BLOCK: 0x67, IR: 0x69};
+const DIR = {BEGIN: 1, DATA: 2, END: 3, SELECT: 4, DELETE: 5, ABORT: 6};
 const P = {trim: 1, eq: 2, xfeed: 3, loud: 4, balance: 5, mono: 6, swap: 7, inv_l: 8, inv_r: 9, filter: 10, sens: 11,
   limit: 12, limit_db: 13, agc: 14, agc_db: 15, comp: 16, custom_preamp: 32, custom_count: 33, gen_mode: 40,
   gen_freq: 41, gen_level: 42, gen_ch: 43, spectrum: 44, idle_s: 47, pause_unplug: 48, auto_gain: 49, hpf: 50,
   dsp_off: 51, display: 52, disp_bright: 53, disp_peak: 54, disp_top: 55, disp_step: 56, mic_gain: 57, mic: 58,
   remote: 59, upsample: 60, mic_hpf: 61, mic_gate: 62, mic_agc: 63, disp_mode: 64, disp_idle: 65, disp_overlay: 66,
-  pers: 67, gen_trigger: 68, mic_target: 69};
+  pers: 67, gen_trigger: 68, mic_target: 69, char: 70, char_drive: 71, char_noise: 72, char_wow: 73, conv: 74, ns: 75,
+  aware: 76, duck_db: 77, talk_db: 78, sidetone: 79, sfx_db: 80, game: 81, dsd_pcm: 82};
 const T = {FS: 0, STATUS: 1, LOAD: 2, RANGE: 3, HOSTVOL: 4, DACVOL: 5, PROF: 6, PREGAIN: 10, LOUD: 11, LIM_THR: 12,
   LIM_GR: 13, AGC_GR: 14, COMP_GR: 15, TICKS_EQ: 16, TICKS_ST: 17, FRAME: 18, OVER: 19, PK_L: 20, PK_R: 21, CLIPS: 22,
   BITS: 23, PPM: 24, SPL: 25, DOSE: 26, DOSE_PM: 27, I2C: 28, GEN: 29, UP: 30, PLAY: 31, SPEC: 32, LOST: 42, VER: 43,
-  HS: 44, MIC_MV: 45, MIC: 46, UPS: 47, I2S: 48, TICKS_UPS: 49, MIC_PROC: 50, MEAS: 51, LEVELS: 52};
-const T0 = {PD: 0, PDF: 1, STORE: 3, DISP: 14, UI: 15, OPTS: 16, PERS: 17};
+  HS: 44, MIC_MV: 45, MIC: 46, UPS: 47, I2S: 48, TICKS_UPS: 49, MIC_PROC: 50, MEAS: 51, LEVELS: 52,
+  CHAR: 53, CONV: 54, CONV_INFO: 55, CONV_NORM: 56, AWARE: 57, BEAT: 58};
+const T0 = {PD: 0, PDF: 1, STORE: 3, DISP: 14, UI: 15, OPTS: 16, PERS: 17, MIDI: 18, NS: 19, GAME: 20, IR: 21};
 const ST = ["plugged", "playing", "hi-res", "DoP", "44.1 family", "amp on", "crossfeed", "DSP bypassed", "loudness",
   "compressor", "limiting", "dose used up", "overload", "generator", "muted", "processing", "display", "headset",
-  "upsampling", "speakers", "personal EQ", "measuring", "clipped"];
+  "upsampling", "speakers", "personal EQ", "measuring", "clipped", "convolution", "character", "ducked", "noise suppression", "DSD to PCM"];
+const CONV_ST = ["off", "loading", "building", "ready", "overload", "rate too high", "needs sending again"];
+const CONV_KIND = ["none", "EQ", "symmetric room", "room"];
+const IRR = ["", "ok", "bad header", "out of order", "ended early", "CRC mismatch", "flash error", "flash busy", "aborted", "no data partition"];
+const GAMES = ["none", "snake", "tetris", "pong", "rhythm", "menu"];
 const PRESETS = [
   {name: "Flat", pre: 0, b: []},
   {name: "Warm", pre: -3, b: [[2, 120, 3, .707], [3, 7000, -2, .707]]},
@@ -373,7 +436,7 @@ async function openDev() {
   const v = new DataView((await ctlIn(DC.INFO, 0, 20)).buffer);
   if (v.getUint32(0, true) !== 0x4344534D) throw new Error("not a MagSafe DAC console");
   fw = v.getUint32(4, true); proto = v.getUint32(8, true); tw = v.getUint32(12, true); t0w = v.getUint32(16, true);
-  $("sub").textContent = "firmware " + (fw >> 16) + "." + (fw >> 8 & 255) + "." + (fw & 255) + (proto < 2 ? " (needs 3.2 for most of this page)" : "");
+  $("sub").textContent = "firmware " + (fw >> 16) + "." + (fw >> 8 & 255) + "." + (fw & 255) + (proto < 2 ? " (needs 3.2 for most of this page)" : proto < 3 ? " (effects, calls and games need 3.4)" : "");
   $("connect").textContent = "Connected";
   $("connect").disabled = true;
   banner("");
@@ -386,7 +449,7 @@ navigator.usb && navigator.usb.addEventListener("disconnect", e => {
 });
 navigator.usb && navigator.usb.getDevices().then(ds => { const d = ds.find(x => x.vendorId === VID && x.productId === PID); if (d) { dev = d; openDev().catch(() => { dev = null; }); } });
 
-let pollT = null;
+let pollT = null, lastIr = -1;
 async function poll() {
   clearTimeout(pollT);
   if (!dev) return;
@@ -465,6 +528,8 @@ function buildControls() {
     () => pf() && pf().filter, v => setp("filter", v));
   toggle($("sound-dac"), "Upsampling", "the DAC runs at 352.8 / 384 kHz; DoP and the measurement stay at the stream rate",
     () => tel ? tel[T.UPS] & 1 : null, v => setp("upsample", v));
+  toggle($("sound-dac"), "DSD to PCM", "DSD goes through the EQ, the limiters and the dose meter; off = the DAC decodes it, bit-perfect",
+    () => tel ? tel[T.BITS] >> 10 & 1 : null, v => setp("dsd_pcm", v));
   slider($("sound-dac"), "Trim", "extra attenuation in the DAC", 0, 80, 1, x => (x ? "−" : "") + (x / 2).toFixed(1) + " dB", () => pf() && pf().trim, v => setp("trim", v));
   toggle($("sound-dac"), "Swap left and right", null, F(1), v => setp("swap", v));
   toggle($("sound-dac"), "Invert left", null, F(2), v => setp("inv_l", v));
@@ -540,6 +605,42 @@ function buildControls() {
   readout($("dev-info"), "Settings store", () => tel0 ? "boot " + tel0[T0.STORE] + ", " + tel0[T0.STORE + 2] + " writes, " + tel0[T0.STORE + 5] + " profiles" + ((tel0[T0.STORE + 4] & 0x80000000) ? ", NO DATA PARTITION" : "") : "—");
   readout($("dev-info"), "I²C errors", () => String(tel[T.I2C]));
   document.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => ctlOut(DC.ACTION, +b.dataset.act, 0)));
+  /* firmware 3.4: character */
+  const ch = () => tel && tel.length > T.CHAR ? tel[T.CHAR] : null;
+  seg($("fx-char"), "Character", null, [[0, "off"], [1, "tape"], [2, "tube"], [3, "vinyl"]], () => ch() === null ? null : ch() & 3, v => setp("char", v));
+  slider($("fx-char"), "Drive", "saturation", 0, 100, 1, x => String(x), () => ch() === null ? null : ch() >> 8 & 255, v => setp("char_drive", v));
+  slider($("fx-char"), "Noise", "hiss, surface noise, crackle", 0, 100, 1, x => String(x), () => ch() === null ? null : ch() >> 16 & 255, v => setp("char_noise", v));
+  slider($("fx-char"), "Wow and flutter", null, 0, 100, 1, x => String(x), () => ch() === null ? null : ch() >>> 24, v => setp("char_wow", v));
+  /* convolution */
+  const cv = () => tel && tel.length > T.CONV ? tel[T.CONV] : null;
+  readout($("fx-conv"), "Engine", () => { const c = cv(); if (c === null) return "—"; const i = tel[T.CONV_INFO];
+    return CONV_ST[Math.min(c & 15, 6)] + (c & 15 ? ", " + CONV_KIND[c >> 4 & 3] : ""); });
+  readout($("fx-conv"), "Taps", () => { const i = tel[T.CONV_INFO]; return (i & 0xFFFF) + " per path" + (i >>> 25 ? " at " + (i >>> 25) + " kHz" : "") +
+    ((i >> 16 & 0x1FF) ? ", tail RT60 " + 10 * (i >> 16 & 0x1FF) + " ms" : ""); });
+  readout($("fx-conv"), "Load, late blocks", () => { const c = cv() || 0; return (c >> 16 & 255) + " %, " + (c >>> 24); });
+  readout($("fx-conv"), "Level against the IR", () => (s32(tel[T.CONV_NORM]) / 100).toFixed(2) + " dB (the DAC gives it back)");
+  readout($("fx-conv"), "Upload", () => { const r = tel0 ? tel0[T0.IR] : 0; return (r >> 8 & 15) ? "slot " + (r >> 24 & 15) + ": " + (r >> 16 & 255) + " %" :
+    (r >> 12 & 15) ? "last: " + IRR[Math.min(r >> 12 & 15, 9)] : "—"; });
+  /* calls */
+  const aw = () => tel && tel.length > T.AWARE ? tel[T.AWARE] : null, nsw = () => tel0 && tel0.length > T0.NS ? tel0[T0.NS] : null;
+  toggle($("call-ns"), "On during calls", null, () => nsw() === null ? null : nsw() & 1, v => setp("ns", v));
+  readout($("call-ns"), "Now", () => { const n = nsw(); if (n === null) return "—"; if (n & 16) return "not in this firmware build"; return (n & 2 ? "cleaning the mic" : "not in use") + (n & 8 ? " (gave up: too slow)" : ""); });
+  readout($("call-ns"), "Load, speech", () => { const n = nsw() || 0; return (n >> 8 & 255) + " % of a frame, speech " + (n >> 16 & 255) + " %, " + (n >>> 24) + " underruns"; });
+  seg($("call-aware"), "Awareness", null, [[0, "off"], [1, "music down"], [2, "and hear the room"]], () => aw() === null ? null : aw() & 3, v => setp("aware", v));
+  slider($("call-aware"), "Music down by", null, 6, 30, 1, x => x + " dB", () => aw() === null ? null : aw() >> 8 & 255, v => setp("duck_db", v));
+  slider($("call-aware"), "Room level", null, -20, 12, 1, x => (x > 0 ? "+" : "") + x + " dB", () => aw() === null ? null : (aw() >> 16 & 255) - 64, v => setp("talk_db", v));
+  readout($("call-aware"), "Now", () => { const a = aw() || 0; return (a >> 4 & 1 ? "you're talking" : "quiet") + (a >> 5 & 1 ? ", music down" : ""); });
+  toggle($("call-side"), "Sidetone on calls", null, () => aw() === null ? null : (s8(aw() >>> 24) !== 0 ? 1 : 0), v => setp("sidetone", v ? -24 : 0));
+  slider($("call-side"), "Level", null, -40, -6, 1, x => x + " dB", () => aw() === null ? null : (s8(aw() >>> 24) || -24), v => setp("sidetone", v));
+  readout($("call-side"), "Call", () => (aw() >> 6 & 1) ? "an app records the mic" : "no");
+  /* games */
+  const gm = () => tel0 && tel0.length > T0.GAME ? tel0[T0.GAME] : null;
+  [[1, "Snake"], [2, "Tetris"], [3, "Pong"], [4, "Rhythm"], [5, "Menu"], [0, "Leave"]].forEach(([v, n]) =>
+    $("gameBtns").append(el("button", {class: "b" + (v === 0 ? "" : ""), onclick: () => setp("game", v)}, n)));
+  slider($("game-main"), "Sound level", null, -40, -6, 1, x => x + " dBFS", () => sent.sfx_db ?? -24, v => sendRemember("sfx_db", v));
+  readout($("game-now"), "Playing", () => { const g = gm(); return g === null ? "—" : GAMES[Math.min(g & 15, 5)] + (g >> 4 & 1 ? " (game over" + (g >> 5 & 1 ? ", a new best!)" : ")") : ""); });
+  readout($("game-now"), "Score, best", () => { const g = gm() || 0; return (g >> 8 & 0xFFF) + ", " + (g >>> 20); });
+  readout($("game-now"), "Beat in the music", () => { const b = tel[T.BEAT] || 0; return (b & 0xFFFF) ? ((b & 0xFFFF) / 10).toFixed(1) + " BPM, " + (b >> 16 & 255) + " % sure" : "none (a metronome)"; });
 }
 
 function render() {
@@ -548,7 +649,7 @@ function render() {
   const k = [
     [fs ? (fs / 1000).toFixed(1) + " kHz" : "—", "stream"],
     [i2s ? (i2s / 1000).toFixed(1) + " kHz" : "—", "DAC rate"],
-    [(tel[T.BITS] & 255) + " bit", (tel[T.BITS] >> 8 & 1) ? "DoP" : "effective bits"],
+    [(tel[T.BITS] & 255) + " bit", (tel[T.BITS] >> 9 & 1) ? "DSD to PCM" : (tel[T.BITS] >> 8 & 1) ? "DoP" : "effective bits"],
     [cdb(tel[T.SPL]), "dB(A) SPL est."],
     ["−" + ((tel[T.HOSTVOL] & 255) / 2).toFixed(1), "phone volume dB"],
     [["off", "bs2b", "head", "speakers"][prof().xfeed], "crossfeed"],
@@ -556,6 +657,7 @@ function render() {
   ];
   $("kpis").replaceChildren(...k.map(([b, s]) => el("div", {class: "kpi"}, el("b", {}, b), el("span", {}, s))));
   $("chips").replaceChildren(...ST.map((n, i) => stat(i) ? el("span", {class: "chip" + ([10, 11, 12, 22].includes(i) ? " hot" : "")}, n) : null).filter(Boolean));
+  if (tel0 && tel0.length > T0.IR && tel0[T0.IR] !== lastIr) { lastIr = tel0[T0.IR]; if ($("t-effects").classList.contains("on")) irListRender(); }
   controls.forEach(f => f());
   $("raw").textContent = tel.map((v, i) => i + ": " + (v >>> 0).toString(16).padStart(8, "0")).join("  ") + "\ntile 0: " +
     tel0.map((v, i) => i + ": " + (v >>> 0).toString(16).padStart(8, "0")).join("  ");
@@ -708,6 +810,249 @@ function setupEq() {
   bandsUi();
 }
 
+/* IR-DESIGN-BEGIN: impulse responses for the convolution engine, step for step as tools/ir_design.py
+ * (and the iPhone app's IrDesign.swift); the tests run all three on the same input */
+const IRD = (() => {
+  const FS = 48000, NFFT = 16384, MIN_TAPS = 2048, MIN_FADE = 256, LIN_TAPS = 1535, DB_MIN = -30, DB_MAX = 20;
+  const PATHS = {1: 2, 2: 2, 3: 4}, CAPS = {1: 3072, 2: 3072, 3: 2048}, MAX_TAPS = 16384, MAX_SAMPLES = 32768;
+  const BAND = {PK: 1, PEQ: 1, LSC: 2, LS: 2, HSC: 3, HS: 3, LP: 4, LPQ: 4, HP: 5, HPQ: 5};
+  const RBJ = (t, f0, g, q, fs, f) => bandDb(t, f0, g, q, fs, f);
+  /* in-place radix-2 complex FFT (sign -1 forward) */
+  function fft(re, im, inv) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const a = (inv ? 2 : -2) * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const ur = re[i + k], ui = im[i + k], j = i + k + len / 2;
+          const vr = re[j] * cr - im[j] * ci, vi = re[j] * ci + im[j] * cr;
+          re[i + k] = ur + vr; im[i + k] = ui + vi; re[j] = ur - vr; im[j] = ui - vi;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+  }
+  /* numpy's irfft: bins 0..N/2 (the imaginary parts of 0 and N/2 ignored) -> N real samples */
+  function irfft(br, bi) {
+    const re = new Float64Array(NFFT), im = new Float64Array(NFFT);
+    for (let k = 0; k <= NFFT / 2; k++) { re[k] = br[k]; im[k] = (k === 0 || k === NFFT / 2) ? 0 : bi[k]; }
+    for (let k = 1; k < NFFT / 2; k++) { re[NFFT - k] = re[k]; im[NFFT - k] = -im[k]; }
+    fft(re, im, true);
+    for (let i = 0; i < NFFT; i++) re[i] /= NFFT;
+    return re;
+  }
+  function rfft(x) {
+    const re = Float64Array.from(x), im = new Float64Array(NFFT);
+    fft(re, im, false);
+    return {re: re.slice(0, NFFT / 2 + 1), im: im.slice(0, NFFT / 2 + 1)};
+  }
+  function interp(pts) {
+    pts = pts.filter(p => p[0] > 0).sort((a, b) => a[0] - b[0]);
+    const lf = pts.map(p => Math.log10(p[0]));
+    return x => {
+      if (x <= pts[0][0]) return pts[0][1];
+      if (x >= pts[pts.length - 1][0]) return pts[pts.length - 1][1];
+      const lx = Math.log10(x);
+      let lo = 0, hi = pts.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (lf[mid] <= lx) lo = mid; else hi = mid; }
+      const t = (lx - lf[lo]) / (lf[hi] - lf[lo]);
+      return pts[lo][1] + t * (pts[hi][1] - pts[lo][1]);
+    };
+  }
+  function parseResponse(text) {
+    let m = text.match(/GraphicEQ:\s*(.*)/);
+    if (m) {
+      const pts = [];
+      for (const item of m[1].split(";")) { const v = item.trim().split(/\s+/); if (v.length >= 2 && v[0] !== "") pts.push([+v[0], +v[1]]); }
+      return {fn: interp(pts), desc: "graphic EQ, " + pts.length + " points"};
+    }
+    if (/^\s*Filter\s*\d*\s*:/mi.test(text)) {
+      let pre = 0; const bands = [];
+      for (const line of text.split(/\r?\n/)) {
+        const t = line.trim().split(/\s+/); if (!t[0]) continue;
+        if (t[0].toLowerCase().startsWith("preamp")) { for (const x of t.slice(1)) if (x !== "" && !isNaN(+x)) { pre = +x; break; } continue; }
+        const up = t.map(x => x.toUpperCase()), low = t.map(x => x.toLowerCase());
+        if (low[0].startsWith("filter") && up.includes("ON")) {
+          const i = up.indexOf("ON"), typ = i + 1 < t.length ? BAND[up[i + 1]] : undefined;
+          const val = (k, d) => { const j = low.indexOf(k); return (j >= 0 && j + 1 < t.length) ? +t[j + 1] : d; };
+          if (typ && val("fc") !== undefined) bands.push([typ, val("fc"), val("gain", 0), val("q", 0.707)]);
+        }
+      }
+      return {fn: f => bands.reduce((a, b) => a + RBJ(b[0], b[1], b[2], b[3], FS, f), pre),
+        desc: "parametric EQ, " + bands.length + " filters, preamp " + pre.toFixed(1) + " dB"};
+    }
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    let col = 1, start = 0;
+    if (lines.length && /^[A-Za-z]/.test(lines[0])) {
+      const head = lines[0].split(",").map(h => h.trim().toLowerCase());
+      col = head.includes("equalization") ? head.indexOf("equalization") : 1; start = 1;
+    }
+    const pts = [];
+    for (const l of lines.slice(start)) { const v = l.replace(/[;\t]/g, ",").split(","); const a = parseFloat(v[0]), b = parseFloat(v[col]); if (isFinite(a) && isFinite(b)) pts.push([a, b]); }
+    if (pts.length < 2) throw new Error("no AutoEQ data found (ParametricEQ.txt, GraphicEQ.txt or a CSV)");
+    return {fn: interp(pts), desc: "response, " + pts.length + " points"};
+  }
+  function design(fn, phase) {
+    const nb = NFFT / 2 + 1, db = new Float64Array(nb), zero = new Float64Array(nb);
+    for (let k = 0; k < nb; k++) db[k] = Math.min(Math.max(fn(k * FS / NFFT), DB_MIN), DB_MAX);
+    if (phase === "linear") {
+      const mag = db.map(v => Math.pow(10, v / 20)), h0 = irfft(mag, zero), half = (LIN_TAPS - 1) / 2, h = new Float64Array(LIN_TAPS);
+      for (let n = 0; n < LIN_TAPS; n++) h[n] = h0[((n - half) % NFFT + NFFT) % NFFT] * (0.5 - 0.5 * Math.cos(2 * Math.PI * (n + 1) / (LIN_TAPS + 1)));
+      return h;
+    }
+    const c = irfft(db.map(v => v * Math.LN10 / 20), zero), fold = new Float64Array(NFFT);
+    fold[0] = c[0]; for (let n = 1; n < NFFT / 2; n++) fold[n] = 2 * c[n]; fold[NFFT / 2] = c[NFFT / 2];
+    const F = rfft(fold), er = new Float64Array(nb), ei = new Float64Array(nb);
+    for (let k = 0; k < nb; k++) { const a = Math.exp(F.re[k]); er[k] = a * Math.cos(F.im[k]); ei[k] = a * Math.sin(F.im[k]); }
+    const h = irfft(er, ei).slice(0, MIN_TAPS);
+    for (let i = 0; i < MIN_FADE; i++) h[MIN_TAPS - MIN_FADE + i] *= 0.5 + 0.5 * Math.cos(Math.PI * (i + 0.5) / MIN_FADE);
+    return h;
+  }
+  /* banker's rounding, as Python's round() */
+  const pyround = x => { const f = Math.floor(x), d = x - f; return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1); };
+  function quantise(paths) {
+    let peak = 0; for (const p of paths) for (const x of p) peak = Math.max(peak, Math.abs(x));
+    const gain = Math.ceil(2000 * Math.log10(peak || 1)), scale = 32768 / Math.pow(10, gain / 2000), taps = paths[0].length;
+    const out = new Int16Array(taps * paths.length);
+    for (let n = 0, i = 0; n < taps; n++) for (const p of paths) out[i++] = Math.max(-32768, Math.min(32767, pyround(p[n] * scale)));
+    return {samples: out, gain};
+  }
+  const usableTaps = (kind, fs, n) => Math.max(1, Math.min(n, Math.ceil(CAPS[kind] * fs / 44100) + 64, MAX_TAPS, Math.floor(MAX_SAMPLES / PATHS[kind])));
+  function readWav(buf) {
+    const v = new DataView(buf), tag = o => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+    if (buf.byteLength < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("not a WAV file");
+    let pos = 12, fmt = null, data = null;
+    while (pos + 8 <= buf.byteLength) {
+      const id = tag(pos), size = v.getUint32(pos + 4, true);
+      if (id === "fmt ") {
+        fmt = {code: v.getUint16(pos + 8, true), ch: v.getUint16(pos + 10, true), rate: v.getUint32(pos + 12, true), bits: v.getUint16(pos + 22, true)};
+        if (fmt.code === 0xFFFE && size >= 26) fmt.code = v.getUint16(pos + 32, true);
+      } else if (id === "data") data = {off: pos + 8, size: Math.min(size, buf.byteLength - pos - 8)};
+      pos += 8 + size + (size & 1);
+    }
+    if (!fmt || !data) throw new Error("WAV without fmt or data");
+    if (fmt.code !== 1 && fmt.code !== 3) throw new Error("WAV format " + fmt.code + " (PCM or float only)");
+    const bps = fmt.bits / 8, n = Math.floor(data.size / (bps * fmt.ch)), chans = Array.from({length: fmt.ch}, () => new Float64Array(n));
+    for (let i = 0; i < n; i++) for (let c = 0; c < fmt.ch; c++) {
+      const o = data.off + (i * fmt.ch + c) * bps;
+      let x;
+      if (fmt.code === 3) x = bps === 4 ? v.getFloat32(o, true) : v.getFloat64(o, true);
+      else if (bps === 2) x = v.getInt16(o, true) / 32768;
+      else if (bps === 3) { let u = v.getUint8(o) | v.getUint8(o + 1) << 8 | v.getUint8(o + 2) << 16; if (u & 0x800000) u -= 0x1000000; x = u / 8388608; }
+      else if (bps === 4) x = v.getInt32(o, true) / 2147483648;
+      else throw new Error(fmt.bits + "-bit samples");
+      chans[c][i] = x;
+    }
+    return {rate: fmt.rate, chans};
+  }
+  function header(kind, taps, gain, fs, name) {
+    const b = new Uint8Array(24), v = new DataView(b.buffer);
+    v.setUint8(0, kind); v.setUint8(1, PATHS[kind]); v.setUint16(4, taps, true); v.setInt16(6, gain, true); v.setUint32(8, fs, true);
+    const nm = new TextEncoder().encode(name).slice(0, 12); b.set(nm, 12);
+    return b;
+  }
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (const x of bytes) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  return {FS, PATHS, parseResponse, design, quantise, usableTaps, readWav, header, crc32};
+})();
+/* IR-DESIGN-END */
+
+/* ------------------------------------------------------------------ IR tab */
+let irDesigned = null, irWavData = null, irPhase = "min", irWavKind = 1;
+async function irListRender() {
+  if (!dev || proto < 3) return;
+  try {
+    const w = await block(3, 32), sel = tel0 ? tel0[T0.IR] >> 4 & 15 : 15, host = $("irSlots");
+    host.replaceChildren();
+    for (let i = 0; i < 4; i++) {
+      const o = w.slice(8 * i, 8 * i + 8), valid = o.length === 8 && (o[0] >> 16 & 1);
+      let name = "";
+      if (valid) { const b = new Uint8Array(new Uint32Array(o.slice(4, 7)).buffer); name = new TextDecoder().decode(b).replace(/\0+$/, ""); }
+      const use = el("button", {class: "b" + (sel === i ? " primary" : ""), onclick: () => irCmd(DIR.SELECT, i)}, sel === i ? "in use" : "use");
+      const del = el("button", {class: "b", onclick: () => { if (confirm("Delete slot " + i + "?")) irCmd(DIR.DELETE, i); }}, "delete");
+      host.append(el("div", {class: "row"}, el("span", {class: "k"}, i + ": " + (valid ? name : "empty"),
+        el("small", {}, valid ? CONV_KIND[o[0] & 3] + ", " + o[1] + " taps at " + o[2] + " Hz, " + (s32(o[3]) / 100).toFixed(1) + " dB" : "")),
+        valid ? use : "", valid ? del : ""));
+    }
+    host.append(el("div", {class: "row"}, el("span", {class: "k"}, "None"), el("button", {class: "b" + (sel === 15 ? " primary" : ""), onclick: () => irCmd(DIR.SELECT, 0xFFFF)}, sel === 15 ? "off" : "switch off")));
+  } catch (e) { /* older firmware */ }
+}
+async function irCmd(op, idx, data) {
+  await ctlOut(DC.IR, op, idx, data);
+  setTimeout(irListRender, 300);
+}
+async function irUpload(slot, kind, fs, gain, taps, samples, name) {
+  const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.length * 2);
+  await ctlOut(DC.IR, DIR.BEGIN, slot, IRD.header(kind, taps, gain, fs, name));
+  for (let off = 0; off < samples.length; off += 32) {
+    await ctlOut(DC.IR, DIR.DATA, off, bytes.slice(2 * off, 2 * off + 64));
+    if (off % 2048 === 0) banner("Sending to slot " + slot + ": " + Math.round(100 * off / samples.length) + " %", "");
+  }
+  const c = new DataView(new ArrayBuffer(4)); c.setUint32(0, IRD.crc32(bytes), true);
+  await ctlOut(DC.IR, DIR.END, 0, c.buffer);
+  for (let i = 0; i < 40; i++) {
+    await new Promise(r => setTimeout(r, 150));
+    const r = tel0 ? tel0[T0.IR] : 0;
+    if (!(r >> 8 & 15) && (r >> 12 & 15)) {
+      if ((r >> 12 & 15) !== 1) throw new Error("the DAC refused it: " + IRR[Math.min(r >> 12 & 15, 9)]);
+      await irCmd(DIR.SELECT, slot);
+      banner("Slot " + slot + " written and in use.", ""); setTimeout(() => banner(""), 3000);
+      return;
+    }
+  }
+  throw new Error("no answer from the DAC about the upload");
+}
+function irDesign() {
+  const r = IRD.parseResponse($("irText").value);
+  const h = IRD.design(r.fn, irPhase);
+  irDesigned = {h, desc: r.desc, fn: r.fn};
+  const fr = logf(20, 20000, 300);
+  /* the response of what came out, on a finer grid than the plot */
+  const resp = fr.map(f => { let a = 0, b = 0; const w = 2 * Math.PI * f / IRD.FS; for (let n = 0; n < h.length; n++) { a += h[n] * Math.cos(w * n); b -= h[n] * Math.sin(w * n); } return [f, 10 * Math.log10(a * a + b * b + 1e-20)]; });
+  const tgt = fr.map(f => [f, r.fn(f)]);
+  logPlot($("irPlot"), {xmin: 20, xmax: 20000, ymin: -24, ymax: 12, ystep: 6, plus: true, series: [{data: tgt, color: css("--ink2"), dash: [5, 4]}, {data: resp, color: css("--accent")}]});
+  $("irInfo").textContent = r.desc + ", " + h.length + " taps, " + (irPhase === "linear" ? "16 ms delay" : "no delay");
+  return irDesigned;
+}
+function irSetup() {
+  $("irTextFile").addEventListener("change", async e => { const f = e.target.files[0]; if (f) { $("irText").value = await f.text(); try { irDesign(); } catch (x) { banner(x.message, "warn"); } } });
+  for (const b of $("irPhase").children) b.addEventListener("click", () => { irPhase = b.dataset.v; for (const c of $("irPhase").children) c.classList.toggle("on", c === b); try { if ($("irText").value.trim()) irDesign(); } catch (x) {} });
+  for (const b of $("irWavKind").children) b.addEventListener("click", () => { irWavKind = +b.dataset.v; for (const c of $("irWavKind").children) c.classList.toggle("on", c === b); });
+  $("irDesign").addEventListener("click", () => { try { irDesign(); } catch (e) { banner(e.message, "warn"); } });
+  $("irSendA").addEventListener("click", async () => {
+    try {
+      const d = irDesign(), q = IRD.quantise([d.h, d.h]);
+      await irUpload(+$("irSlotA").value, 1, IRD.FS, q.gain, d.h.length, q.samples, $("irNameA").value || "AutoEQ");
+    } catch (e) { banner(e.message, "bad"); }
+  });
+  $("irWav").addEventListener("change", async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { irWavData = IRD.readWav(await f.arrayBuffer()); $("irWavInfo").textContent = irWavData.chans.length + " channels, " + irWavData.chans[0].length + " samples at " + irWavData.rate + " Hz";
+      $("irNameB").value = f.name.replace(/\.wav$/i, "").slice(0, 12); }
+    catch (x) { irWavData = null; banner(x.message, "warn"); }
+  });
+  $("irSendB").addEventListener("click", async () => {
+    try {
+      if (!irWavData) throw new Error("pick a WAV first");
+      const c = irWavData.chans, kind = c.length === 4 ? 3 : irWavKind;
+      if (![1, 2, 4].includes(c.length)) throw new Error(c.length + " channels: 1, 2 or 4 please");
+      const paths = c.length === 1 ? [c[0], c[0]] : c, n = IRD.usableTaps(kind, irWavData.rate, paths[0].length);
+      const q = IRD.quantise(paths.map(p => p.slice(0, n)));
+      await irUpload(+$("irSlotB").value, kind, irWavData.rate, q.gain, n, q.samples, $("irNameB").value || "IR");
+    } catch (e) { banner(e.message, "bad"); }
+  });
+}
+
 /* ------------------------------------------------------------------ hearing test */
 let ht = null;
 const thr = store("thresholds") || {L: Array(8).fill(null), R: Array(8).fill(null), atten: null};
@@ -782,7 +1127,11 @@ async function htAnswer(heard) {
     if (ht.hist.slice(-2).every(h => !h.heard && h.level >= ht.max)) { done = true; ht.asc.push(null); }
   }
   if (ht.level < -120) ht.level = -120;
-  if (ht.hist.length >= 16 && !done) { done = true; ht.asc.push(ht.asc.length ? Math.min(...ht.asc.filter(v => v !== null)) : null); }
+  if (ht.hist.length >= 16 && !done) {          /* the lowest heard on the way up, else the lowest heard at all */
+    done = true;
+    const up = ht.asc.filter(v => v !== null), heard = ht.hist.filter(h => h.heard).map(h => h.level);
+    ht.asc.push(up.length ? Math.min(...up) : heard.length ? Math.min(...heard) : null);
+  }
   if (done) {
     const ear = ht.ears[ht.ei], fi = ORDER[ht.fi], v = ht.asc[ht.asc.length - 1];
     thr[ear][fi] = (v === null) ? null : v - ht.atten / 2;        /* re the DAC at 0 dB */
@@ -884,8 +1233,8 @@ function measPlot() {
 }
 
 /* ------------------------------------------------------------------ tabs, start */
-const TABS = [["overview", "Overview"], ["sound", "Sound"], ["eq", "EQ"], ["hearing", "Hearing test"], ["measure", "Measure"],
-  ["display", "Display"], ["mic", "Mic"], ["device", "Device"]];
+const TABS = [["overview", "Overview"], ["sound", "Sound"], ["eq", "EQ"], ["effects", "Effects"], ["hearing", "Hearing test"],
+  ["measure", "Measure"], ["calls", "Calls"], ["games", "Games"], ["display", "Display"], ["mic", "Mic"], ["device", "Device"]];
 function tabs() {
   const n = $("tabs"), last = store("tab") || "overview";
   TABS.forEach(([id, t]) => n.append(el("button", {"data-t": id, onclick: () => show(id)}, t)));
@@ -895,12 +1244,13 @@ function show(id) {
   document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("on", s.id === "t-" + id));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === id));
   store("tab", id);
+  if (id === "effects") irListRender();
   requestAnimationFrame(() => { eqPlot(); agPlot(); pePlot(); measPlot(); });
 }
 $("connect").addEventListener("click", connect);
 window.addEventListener("resize", () => { eqPlot(); agPlot(); pePlot(); measPlot(); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { eqPlot(); agPlot(); pePlot(); measPlot(); });
-tabs(); buildControls(); setupEq(); htSetup(); measSetup();
+tabs(); buildControls(); setupEq(); htSetup(); measSetup(); irSetup();
 if (!navigator.usb) banner("This browser has no WebUSB. Use Chrome or Edge on a computer or on Android, with the page opened over https:// or from localhost.", "warn");
 </script>
 </body>

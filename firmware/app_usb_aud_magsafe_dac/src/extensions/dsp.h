@@ -1,4 +1,5 @@
-// MagSafe hi-fi DAC, firmware 3.2: the audio-path DSP on tile 1 (dsp.c, dsp_design.c, dsp_ups.c).
+// MagSafe hi-fi DAC, firmware 3.4: the audio-path DSP on tile 1 (dsp.c, dsp_design.c, dsp_ups.c,
+// dsp_char.c, conv.c).
 //
 //   USB -> lib_xua audio hub -> UserBufferManagement() --L, mic--> EQ core (left) --+
 //                                   ^                  --R------> EQ core (right) -+-> stereo core --+
@@ -18,7 +19,7 @@
 
 #define DSP_N_PRESETS           (5)         /* 0 flat, 1 warm, 2 bass, 3 vocal, 4 smooth */
 #define DSP_EQ_CUSTOM           (5)         /* the custom bands (dev console / AutoEQ import) */
-#define DSP_N_EQ                (6)
+#define DSP_N_EQ                (PROFILE_N_EQ)  /* profile.h: presets and the custom EQ */
 #define DSP_MAX_BANDS           (16)        /* static EQ bands (the custom EQ has up to ten) */
 #define DSP_N_CASC              (3)         /* 8-biquad cascades per channel (static + personal EQ) */
 #define DSP_N_OCTAVES           (10)        /* 31.5 Hz ... 16 kHz */
@@ -27,6 +28,7 @@
 #ifdef __XC__
 /* Threads, started from xua_conf_tasks.h (each runs forever on tile 1) */
 void dsp_hub_register(streaming chanend to_eq_l, streaming chanend to_eq_r, streaming chanend from_st);
+void dsp_ns_register(streaming chanend to_ns);  /* firmware 3.4: the mic to tile 0's suppressor (ns.h) */
 void dsp_eq_task(streaming chanend c_in, streaming chanend c_out, unsigned ch);
 void dsp_stereo_task(streaming chanend c_l, streaming chanend c_r, streaming chanend c_out);
 void dsp_analysis_task(void);
@@ -69,6 +71,11 @@ typedef struct {
     int         agc;        /* slow average limiter */
     int         lim;        /* peak limiter */
     int         gen;        /* GEN_* */
+    /* firmware 3.4 */
+    int         chr;        /* CHAR_*: tape / tube / vinyl (dsp_char.c) */
+    int         chr_drive, chr_noise, chr_wow;  /* 0-100 */
+    int         conv;       /* the convolution engine (conv.c) in the chain, after the crossfeed */
+    int         mix;        /* the mix stage: ducking and talk-through, call sidetone, game sounds */
 } dsp_cfg_t;
 
 typedef struct {
@@ -115,6 +122,14 @@ float    dsp_band_db(const dsp_band_t *b, float fs, float f);
 /* personal EQ: the eight peaking bands per ear that give pers_db at pers_freq[] (dsp_design.c) */
 void     dsp_design_pers(const float target_db[PERS_BANDS], float fs, dsp_band_t out[PERS_BANDS]);
 
+/* firmware 3.4: conversation awareness (lower the music while you talk, hear the room), the call
+ * sidetone, the mic through tile 0's noise suppressor, game sounds, the beat tracker */
+void     dsp_set_aware(int mode, int duck_db, int talk_db, int sidetone_db, int call);
+void     dsp_set_ns_route(int on);
+void     dsp_set_sfx_level(int dbfs);
+void     dsp_sfx(unsigned id);              /* SFX_* */
+void     dsp_set_beat(int on);              /* run the beat tracker (a game wants it) */
+
 /* headset mic clean-up */
 void     dsp_set_mic_opts(int hpf, int gate, int agc, int target_dbfs);
 int      dsp_mic_gain_ddb(void);            /* gate x automatic level now, 0.1 dB */
@@ -133,6 +148,10 @@ unsigned dsp_read_bands(int b[DSP_N_OCTAVES]);  /* display bands, 0.01 dBFS; ret
 unsigned dsp_silent_frames(void);           /* consecutive all-zero frames, saturates */
 int      dsp_dop_active(void);              /* DoP being played (markers seen, DAC at the stream rate) */
 int      dsp_dop_seen(void);                /* DoP markers in the stream (also while upsampling holds it off) */
+                                            /* (both: only DoP the DAC decodes, not DoP converted to PCM) */
+int      dsp_dsd_pcm(void);                 /* firmware 3.5: DoP is being converted to PCM (dsd2pcm.h) */
+int      dsp_dsd_pcm_setting(void);
+void     dsp_set_dsd_pcm(int on);           /* P_DSD_PCM */
 int      dsp_needs_design(void);            /* the rate changed since the last dsp_apply() */
 int      dsp_processing(void);              /* the hub is playing the processed path */
 int      dsp_busy(void);                    /* a crossfade to a new bank is in progress */
@@ -151,5 +170,17 @@ unsigned dsp_mic_peak(void);                /* |mic| peak since the last call, 3
  * (lv[0] RMS L, [1] RMS R, [2] peak L, [3] peak R; -100000 = silence); returns the clip count */
 unsigned dsp_read_levels(int lv[4]);
 int      dsp_speakers_active(void);         /* xfeed 3 with the room (not above BINAURAL_MAX_FS) */
+
+/* firmware 3.4 */
+#define AW_VOICE                (1u << 4)   /* dsp_aware_word(): your voice on the mic now */
+#define AW_DUCKED               (1u << 5)   /*   the music is down */
+unsigned dsp_aware_word(void);
+unsigned dsp_beat_word(void);               /* T_BEAT */
+/* the beat for the rhythm game: period (ms, 0 = none) | confidence % << 16, and ms since the
+ * last beat (dsp_read_bands' frame carries both, DI_BEAT / DI_BEAT_AGO) */
+void     dsp_beat_now(unsigned b[2]);
+#ifndef __XC__
+void     dsp_ns_register(chanend_t to_ns);  /* the streaming channel to tile 0's suppressor */
+#endif
 
 #endif

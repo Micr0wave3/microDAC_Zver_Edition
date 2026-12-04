@@ -1,5 +1,6 @@
 // Host stand-ins (see host_shim.h). Test builds only.
 #include <pthread.h>
+#include <sched.h>
 #include <time.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -11,9 +12,12 @@
 /* ---------------------------------------------------------------- channels
  * End 2k and end 2k+1 form one channel; a word sent on one end lands in the other end's queue.
  * Each queue holds one word, so a sender blocks until the receiver takes it: stricter than the
- * xcore's channel buffering, which makes pipeline ordering mistakes show up as hangs. */
+ * xcore's channel buffering, which makes pipeline ordering mistakes show up as hangs. A waiting
+ * end spins (yielding) for a while before it sleeps: the pipeline hands a word on several times a
+ * frame, and on a small machine the sleep-and-wake is what the audio tests would wait for. */
 #define MAX_ENDS        (32)
 #define QCAP            (1)
+#define SPINS           (2000)
 
 typedef struct {
     pthread_mutex_t m;
@@ -42,6 +46,8 @@ void shim_chan_pair(chanend_t *a, chanend_t *b)
 void s_chan_out_word(chanend_t c, uint32_t w)
 {
     q_t *q = &s_q[c ^ 1];
+    for (int i = 0; i < SPINS && __atomic_load_n(&q->n, __ATOMIC_ACQUIRE) == QCAP; i++)
+        sched_yield();
     pthread_mutex_lock(&q->m);
     while (q->n == QCAP)
         pthread_cond_wait(&q->cv, &q->m);
@@ -55,6 +61,8 @@ uint32_t s_chan_in_word(chanend_t c)
 {
     q_t *q = &s_q[c];
     uint32_t w;
+    for (int i = 0; i < SPINS && __atomic_load_n(&q->n, __ATOMIC_ACQUIRE) == 0; i++)
+        sched_yield();
     pthread_mutex_lock(&q->m);
     while (q->n == 0)
         pthread_cond_wait(&q->cv, &q->m);
@@ -186,6 +194,4 @@ void adsp_compressor_rms_sidechain_stereo(compressor_stereo_t *c, int32_t out[2]
     out[1] = gain_q31(r, c->gain);
 }
 
-/* lib_xcore_math scalar float functions used by lib_audio_dsp's design code */
-float f32_sin(float x) { return sinf(x); }
-float f32_cos(float x) { return cosf(x); }
+/* lib_xcore_math itself (f32_sin, the float FFT ...) comes from its reference C build (run_tests.sh) */

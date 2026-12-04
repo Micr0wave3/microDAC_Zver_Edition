@@ -1,9 +1,14 @@
-// MagSafe hi-fi DAC, firmware 3.2: the USB dev console (see devcon.h).
+// MagSafe hi-fi DAC, firmware 3.4: the USB dev console (see devcon.h).
 //
-// lib_xua's endpoint 0 thread calls VendorRequests() for every request it doesn't handle itself.
-// That thread must never wait on another one, so it only reads a telemetry snapshot the board
-// controller publishes (sequence-locked) and drops commands into a single-producer queue the
-// board controller drains every 5 ms. Both threads are on tile 0.
+// lib_xua's endpoint 0 thread calls VendorRequests() for every request it doesn't handle itself,
+// and the MIDI thread (midi_sysex.c) calls devcon_handle_src() for every SysEx request. Neither may
+// wait on another thread, so they only read a telemetry snapshot the board controller publishes
+// (sequence-locked) and drop commands into single-producer queues, one each, that the board
+// controller drains every 5 ms. All of these threads are on tile 0.
+//
+// Firmware 3.4: an impulse-response upload (DC_IR) carries up to 64 bytes per request, more than
+// a queue entry holds, so each queue slot has 64 bytes beside it; devcon_pop() copies them out
+// for the board controller (devcon_ir_bytes()) before the slot can be used again.
 #include <string.h>
 #include "board.h"
 #include "devcon.h"
@@ -14,14 +19,17 @@ static volatile unsigned s_seq = 0;
 static unsigned s_tel[T_WORDS + TEL0_WORDS];
 static volatile unsigned s_eq_seq = 0;
 static unsigned s_eq[2 + 4 * CUSTOM_BANDS];
-#define N_BLOCKS        (3)
+#define N_BLOCKS        (4)
+#define IR_BYTES        (64)
 static volatile unsigned s_blk_seq[N_BLOCKS];
 static unsigned s_blk[N_BLOCKS][BLK_MAX_WORDS];
 static unsigned s_blk_n[N_BLOCKS];
 
-static unsigned s_q[DCQ_LEN][6];
-static volatile unsigned s_qw = 0, s_qr = 0;
-static volatile unsigned s_cmds = 0;
+static unsigned s_q[DEVCON_SOURCES][DCQ_LEN][6];
+static volatile unsigned s_qw[DEVCON_SOURCES], s_qr[DEVCON_SOURCES];
+static volatile unsigned s_cmds[DEVCON_SOURCES];
+static unsigned char s_qd[DEVCON_SOURCES][DCQ_LEN][IR_BYTES];
+static unsigned char s_pop_d[IR_BYTES];
 
 void devcon_publish(const unsigned t1[T_WORDS], const unsigned t0[TEL0_WORDS])
 {
@@ -75,33 +83,47 @@ static unsigned copy_words(volatile unsigned *seq, const unsigned *w, unsigned n
 
 int devcon_pop(unsigned c[6])
 {
-    unsigned r = s_qr;
-    if (r == s_qw)
-        return 0;
-    for (int i = 0; i < 6; i++)
-        c[i] = s_q[r % DCQ_LEN][i];
-    s_qr = r + 1;
-    return 1;
+    for (unsigned q = 0; q < DEVCON_SOURCES; q++)
+    {
+        unsigned r = s_qr[q];
+        if (r == s_qw[q])
+            continue;
+        for (int i = 0; i < 6; i++)
+            c[i] = s_q[q][r % DCQ_LEN][i];
+        if (c[0] == DCQ_IR)
+            memcpy(s_pop_d, s_qd[q][r % DCQ_LEN], IR_BYTES);
+        s_qr[q] = r + 1;
+        return 1;
+    }
+    return 0;
+}
+
+void devcon_ir_bytes(unsigned char d[64])
+{
+    memcpy(d, s_pop_d, IR_BYTES);
 }
 
 unsigned devcon_cmd_count(void)
 {
-    return s_cmds;
+    unsigned n = 0;
+    for (unsigned q = 0; q < DEVCON_SOURCES; q++)
+        n += s_cmds[q];
+    return n;
 }
 
-static int push(unsigned type, unsigned a, unsigned b, unsigned c, unsigned d, unsigned e)
+static int push(unsigned q, unsigned type, unsigned a, unsigned b, unsigned c, unsigned d, unsigned e)
 {
-    unsigned w = s_qw;
-    if (w - s_qr >= DCQ_LEN)
+    unsigned w = s_qw[q];
+    if (w - s_qr[q] >= DCQ_LEN)
         return 0;                               /* full: the host retries */
-    s_q[w % DCQ_LEN][0] = type;
-    s_q[w % DCQ_LEN][1] = a;
-    s_q[w % DCQ_LEN][2] = b;
-    s_q[w % DCQ_LEN][3] = c;
-    s_q[w % DCQ_LEN][4] = d;
-    s_q[w % DCQ_LEN][5] = e;
-    s_qw = w + 1;
-    s_cmds = s_cmds + 1;
+    s_q[q][w % DCQ_LEN][0] = type;
+    s_q[q][w % DCQ_LEN][1] = a;
+    s_q[q][w % DCQ_LEN][2] = b;
+    s_q[q][w % DCQ_LEN][3] = c;
+    s_q[q][w % DCQ_LEN][4] = d;
+    s_q[q][w % DCQ_LEN][5] = e;
+    s_qw[q] = w + 1;
+    s_cmds[q] = s_cmds[q] + 1;
     return 1;
 }
 
@@ -128,6 +150,13 @@ static unsigned snapshot(unsigned char *out, unsigned max)
 int devcon_handle(unsigned dir_in, unsigned req, unsigned wvalue, unsigned windex,
                   const unsigned char *data, unsigned dlen, unsigned char *reply, unsigned *rlen)
 {
+    return devcon_handle_src(DEVCON_SRC_USB, dir_in, req, wvalue, windex, data, dlen, reply, rlen);
+}
+
+int devcon_handle_src(unsigned src, unsigned dir_in, unsigned req, unsigned wvalue, unsigned windex,
+                      const unsigned char *data, unsigned dlen, unsigned char *reply, unsigned *rlen)
+{
+    unsigned q = (src < DEVCON_SOURCES) ? src : DEVCON_SRC_USB;
     *rlen = 0;
     if (dir_in)
     {
@@ -162,14 +191,14 @@ int devcon_handle(unsigned dir_in, unsigned req, unsigned wvalue, unsigned winde
     switch (req)
     {
         case DC_SET_PARAM:
-            return push(DCQ_PARAM, wvalue, (unsigned)(int)(short) windex, 0, 0, 0) ? 1 : -1;
+            return push(q, DCQ_PARAM, wvalue, (unsigned)(int)(short) windex, 0, 0, 0) ? 1 : -1;
         case DC_SET_BAND:
             if (dlen < 8)
                 return -1;
-            return push(DCQ_BAND, data[0], data[1], data[2] | (data[3] << 8),
+            return push(q, DCQ_BAND, data[0], data[1], data[2] | (data[3] << 8),
                         (unsigned)(int)(short)(data[4] | (data[5] << 8)), data[6] | (data[7] << 8)) ? 1 : -1;
         case DC_ACTION:
-            return push(DCQ_ACTION, wvalue, windex, 0, 0, 0) ? 1 : -1;
+            return push(q, DCQ_ACTION, wvalue, windex, 0, 0, 0) ? 1 : -1;
         case DC_SET_PERS:
         {
             pers_eq_t e;
@@ -178,7 +207,23 @@ int devcon_handle(unsigned dir_in, unsigned req, unsigned wvalue, unsigned winde
                 return -1;
             pers_from_bytes(&e, data);
             pers_pack(&e, w);
-            return push(DCQ_PERS, w[0], w[1], w[2], w[3], w[4]) ? 1 : -1;
+            return push(q, DCQ_PERS, w[0], w[1], w[2], w[3], w[4]) ? 1 : -1;
+        }
+        case DC_IR:
+        {
+            /* c[1] op, c[2] wIndex, c[3] byte count, c[4] source; the bytes beside the slot */
+            unsigned w = s_qw[q];
+            if (dlen > IR_BYTES || wvalue < DIR_BEGIN || wvalue > DIR_ABORT)
+                return -1;
+            if ((wvalue == DIR_BEGIN && dlen < 24) || (wvalue == DIR_END && dlen < 4)
+                || (wvalue == DIR_DATA && (dlen == 0 || (dlen & 1))))
+                return -1;
+            if (w - s_qr[q] >= DCQ_LEN)
+                return -1;
+            memset(s_qd[q][w % DCQ_LEN], 0, IR_BYTES);
+            if (dlen)
+                memcpy(s_qd[q][w % DCQ_LEN], data, dlen);
+            return push(q, DCQ_IR, wvalue, windex, dlen, q, 0) ? 1 : -1;
         }
         default:
             return 0;
@@ -255,7 +300,7 @@ int VendorRequests(XUD_ep ep0_out, XUD_ep ep0_in, USB_SetupPacket_t *sp)
 #endif
     if (sp->bmRequestType.Type != USB_BM_REQTYPE_TYPE_VENDOR
         || sp->bmRequestType.Recipient != USB_BM_REQTYPE_RECIP_DEV
-        || sp->bRequest < DC_FIRST || sp->bRequest > DC_GET_BLOCK)
+        || sp->bRequest < DC_FIRST || sp->bRequest > DC_LAST || sp->bRequest == DC_WEBUSB_VENDOR)
         return XUD_RES_ERR;
 
     if (sp->bmRequestType.Direction == USB_BM_REQTYPE_DIRECTION_D2H)

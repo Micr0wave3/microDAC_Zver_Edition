@@ -1,4 +1,4 @@
-// MagSafe hi-fi DAC, firmware 3.0 (rev 3.0 board): lib_xua configuration (board options are in
+// MagSafe hi-fi DAC, firmware 3.3 (rev 3.0 board and later): lib_xua configuration (board options are in
 // src/extensions/board.h).
 // Anything not set here takes the lib_xua default (lib_xua/api/xua_conf_default.h).
 #ifndef _XUA_CONF_H_
@@ -12,7 +12,17 @@
 #define XUA_PCM_FORMAT          (XUA_PCM_FORMAT_I2S)
 #define XUA_I2S_N_BITS          (32)
 
+/* Firmware 3.3: a class-compliant USB MIDI port (one in, one out) that carries the control console
+ * as SysEx (src/extensions/midi_sysex.h). The iPhone app needs it: iOS apps can't send USB vendor
+ * requests. Build with -DMIDI_CONTROL=0 to leave it out. */
+#ifndef MIDI_CONTROL
+#define MIDI_CONTROL            (1)
+#endif
+#if MIDI_CONTROL
+#define MIDI                    (1)
+#else
 #define MIDI                    (0)
+#endif
 #define XUA_SPDIF_TX_EN         (0)
 #define XUA_SPDIF_RX_EN         (0)
 #define XUA_ADAT_TX_EN          (0)
@@ -82,7 +92,7 @@
 /*** Tiles ***/
 #define XUA_XUD_TILE_NUM        (0)
 #define XUA_AUDIO_IO_TILE_NUM   (1)
-#define XUA_MIDI_TILE_NUM       (1)
+#define XUA_MIDI_TILE_NUM       (0)         /* next to endpoint 0 and the dev console (devcon.c) */
 
 /*** USB identity ***/
 /* XMOS VID with an XMOS evaluation PID: fine for your own use. Get your own VID/PID

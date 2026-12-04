@@ -12,3 +12,14 @@ desktop.ini
 .DS_Store
 __pycache__/
 *.pyc
+
+# firmware builds: XMOS libraries fetched by cmake, build output, host-test build
+firmware/lib_*/
+firmware/app_usb_aud_magsafe_dac/build/
+firmware/app_usb_aud_magsafe_dac/bin/
+firmware/test/build/
+
+# local copies of downloaded project zips
+/fw34/
+/app_fw34/
+/*.zip
