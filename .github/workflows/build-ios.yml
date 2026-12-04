@@ -1,0 +1,57 @@
+name: Build the iPhone app
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the app folder
+        run: |
+          if [ -f project.yml ]; then echo "APP_DIR=." >> "$GITHUB_ENV"; else echo "APP_DIR=firmware/tools/ios" >> "$GITHUB_ENV"; fi
+
+      - name: Core tests (the app's SysEx codec against the firmware's own console code)
+        working-directory: ${{ env.APP_DIR }}
+        run: sh ./test_core.sh
+
+      - name: Make the Xcode project
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build (unsigned)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          xcodebuild -version
+          xcodebuild -project DacControl.xcodeproj -scheme DacControl -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > build.log 2>&1 || true
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" build.log || true
+          test -d build/Build/Products/Release-iphoneos/DacControl.app
+
+      - name: Package the .ipa
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/DacControl.app Payload/
+          zip -qry DacControl.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DacControl-ipa
+          path: ${{ env.APP_DIR }}/DacControl.ipa
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: ${{ env.APP_DIR }}/build.log
+          if-no-files-found: ignore
