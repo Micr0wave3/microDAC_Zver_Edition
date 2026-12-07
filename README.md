@@ -1,11 +1,19 @@
-# ParaDAC — MagSafe Hi-Fi USB-C DAC
+# microDAC — Zver Edition
+
+**MagSafe Hi-Fi USB-C DAC** (project name *ParaDAC*, board silkscreen *PROJECT_MICRODAC DEVKIT_REV3.2*)
 
 A bus-powered USB-C headphone DAC the size of a MagSafe wallet (64 × 95 mm), for IEMs, earbuds
 and headsets. It clips to the back of the phone, plays bit-exact up to 32-bit / 384 kHz and DSD
 (DoP), and lets the phone charge while you listen. Open hardware (KiCad) and firmware (XMOS),
 made to be ordered from JLCPCB + LCSC and soldered by hand.
 
-![Rev 3.2 board, 3D render](magsafe_hifi_dac/docs/render_3d.png)
+![Rev 3.2 board, 3D render, black solder mask](magsafe_hifi_dac/docs/render_3d.png)
+
+| Top | Bottom (silkscreen art) |
+|---|---|
+| ![Rev 3.2 top](magsafe_hifi_dac/docs/render_3d_top.png) | ![Rev 3.2 bottom](magsafe_hifi_dac/docs/render_3d_bottom.png) |
+
+*Renders: KiCad 10 from `magsafe_hifi_dac.kicad_pcb` (rev 3.2), black solder mask, white silkscreen, ENIG.*
 
 **Current state:** board **rev 3.2**, firmware **3.5**. The board passes KiCad DRC/ERC. The
 firmware has **not yet been compiled for or run on the XU316** (see [Status](#status)).
@@ -72,7 +80,7 @@ iPhone ──USB-C──▶ XMOS XU316 ──I²S──▶ CS43131 DAC + amp ─
 **Order and build a board**
 
 1. Upload `magsafe_hifi_dac/jlcpcb/magsafe_hifi_dac_gerbers_jlcpcb.zip` to JLCPCB: 4 layers,
-   1.6 mm, ENIG, impedance stack-up JLC04161H-7628, with a stencil.
+   1.6 mm, ENIG, black solder mask, impedance stack-up JLC04161H-7628, with a stencil.
 2. Upload `magsafe_hifi_dac/parts/magsafe_hifi_dac_order_LCSC.csv` to LCSC's BOM Tool. Buy the
    XU316, the two sealed USB-C sockets and the five sealed keys from
    `parts/magsafe_hifi_dac_user_sourced.csv` (DigiKey part numbers are listed).
@@ -117,6 +125,35 @@ python3 firmware/tools/magsafe_ctl.py status             # live status, settings
   parts.
 - The firmware uses XMOS's evaluation USB VID/PID. That's fine for personal use, but get your own
   IDs before making more than a few boards.
+
+## Roadmap
+
+**Done**
+- [x] Rev 3.2 board: schematic and 4-layer layout, DRC/ERC clean, gerbers, BOM and CPL for JLCPCB
+- [x] Silkscreen art on both sides (ART1/ART2)
+- [x] Rev 3.0 sealed aluminium case design (STEP/STL, drawings)
+- [x] Firmware 3.5: USB Audio 2.0 up to 32-bit/384 kHz and DoP, DSP chain, DSD-to-PCM, 352 host tests passing
+- [x] Control: WebUSB page, Python console, iPhone app built on GitHub Actions
+- [x] Rev 3.2 board ordered
+
+**Next: bring-up**
+- [ ] First build of the firmware with the XMOS XTC tools (`xmake`) and fix the compile errors
+- [ ] Assemble the first board; check the power rails on a current-limited supply
+- [ ] Flash over XTAG-4, enumerate as USB Audio on iPhone, Android, macOS, Windows and Linux
+- [ ] Verify the CS43131 register setup, both audio clocks and bit-exact playback at every rate
+- [ ] Spectrum display, RGB light, keys, headset mic and remote buttons
+- [ ] TPS25751 configuration image and charge-through test
+
+**Then: measure and tune**
+- [ ] Measure THD+N, noise floor, dynamic range and output power into 16/32/300 Ω
+- [ ] Check DSP load on the XU316 with all features on; tune the defaults
+- [ ] Fit check of the rev 3.0 case with the rev 3.2 board
+
+**Later**
+- [ ] Rev 3.3 board with the fixes found during bring-up
+- [ ] Own USB VID/PID before building more than a few units
+- [ ] Firmware updates over USB (DFU) from the control page and the iPhone app
+- [ ] Bring-up guide and measured results in this repo
 
 ## License
 
